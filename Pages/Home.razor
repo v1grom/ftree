@@ -1,0 +1,204 @@
+@page "/"
+@inject IJSRuntime JS
+
+@implements IDisposable
+
+<header>
+    <img src="mark.svg" width="32" alt="" /><strong>Kindred</strong>
+    <button class="title" @onclick="Rename">@tree.Name @Icon("18-edit")</button>
+    <span class="space"></span>
+    <button disabled="@(!ready)" @onclick="NewTree">Новое древо</button>
+    <label class="btn">@Icon("12-import") Импорт<InputFile disabled="@(!ready)" OnChange="Import" accept=".json,.ged,.gedcom" /></label>
+    <button disabled="@(!ready || tree.People.Count==0)" @onclick="Poster">Печать и фото</button>
+    <button disabled="@(!ready)" @onclick="ExportGedcom" title="Без фотографий. Для полной копии используйте JSON">GEDCOM ↓</button>
+    <button class="primary" disabled="@(!ready)" @onclick="Export">@Icon("13-export") Экспорт JSON</button>
+</header>
+<div class="notice">@Icon("34-info") Только в этом браузере. Для резервной копии экспортируйте дерево.
+    <span class="space"></span><span>@status</span>
+</div>
+@if(error!=""){<div class="error" role="alert">@error <button @onclick="()=>error=string.Empty">Закрыть</button></div>}
+@if(ready){
+<nav>
+    <button class="primary" @onclick="()=>Add(false)">@Icon("17-add") Человек</button>
+    @if(tree.People.Count==0){<button @onclick="LoadExample">Пример</button>}
+    <button title="Отменить" disabled="@(past.Count==0)" @onclick="()=>History(past,future)">@Icon("20-undo")</button>
+    <button title="Повторить" disabled="@(future.Count==0)" @onclick="()=>History(future,past)">@Icon("21-redo")</button>
+    <button disabled="@Compact" title="Сбросить ручное расположение полного дерева" @onclick="Auto">@Icon("29-layers") <span>Выровнять</span></button>
+    <span class="space"></span>
+    <div class="search">
+        <input placeholder="Имя, фамилия, место, год" @bind="query" @bind:event="oninput" />
+        @if(query.Trim()!=""){
+            <section>
+                @foreach(var p in tree.People.Where(p=>p.Matches(query))){
+                    <button @onclick="()=>Find(p)">@p.DisplayName() @LifeDate.Parse(p.Birth).Format()</button>
+                }
+            </section>
+        }
+    </div>
+    <button @onclick="()=>explore=true">Обзор семьи</button>
+    <button @onclick="()=>{Select(0);audit=true;}">Проверка</button>
+    @if(!Compact && folded.Count>0){<button @onclick="()=>{folded.Clear();fit=true;}">Раскрыть всё</button>}
+    <button title="Сменить тему" @onclick="Theme">@Icon("33-theme")</button>
+</nav>
+    @if (current is {} focus && draft == null && target == 0)
+    {
+        <div class="linebar">
+            <button class="who" aria-expanded="@(details ? "true" : "false")" title="Показать или скрыть карточку" @onclick="ToggleDetails">
+                @Icon("18-edit") @focus.Name
+            </button>
+            <div class="segments" role="group" aria-label="Вид дерева">
+                <button aria-pressed="@(mode==LineView.All?"true":"false")" @onclick="()=>SetView(LineView.All, Direction.Both)">Все</button>
+                <button aria-pressed="@(mode==LineView.Highlight?"true":"false")" @onclick="()=>SetView(LineView.Highlight, direction)">Подсветить</button>
+                <button aria-pressed="@(mode==LineView.Only?"true":"false")" @onclick="()=>SetView(LineView.Only, direction)">Только линия</button>
+            </div>
+            @if (ShowingLine)
+            {
+                <div class="segments" role="group" aria-label="Направление родства">
+                    <button aria-pressed="@(direction==Direction.Both?"true":"false")" @onclick="()=>SetView(mode, Direction.Both)">Обе стороны</button>
+                    <button aria-pressed="@(direction==Direction.Up?"true":"false")" @onclick="()=>SetView(mode, Direction.Up)">Предки · @ancestors</button>
+                    <button aria-pressed="@(direction==Direction.Down?"true":"false")" @onclick="()=>SetView(mode, Direction.Down)">Потомки · @descendants</button>
+                </div>
+            }
+            <button class="clear-line" title="Снять выделение" @onclick="()=>Select(0)">@Icon("23-close")</button>
+        </div>
+    }
+    var positions=compactPositions ?? pos;
+    var hidden=Compact ? tree.People.Select(p=>p.Id).Where(id=>!line.Contains(id)).ToHashSet() : tree.Hidden(folded);
+    var visible=tree.Links.Where(l=>!hidden.Contains(l.A)&&!hidden.Contains(l.B)).ToList();
+    bool Direct(Link l) => ShowingLine && line.Contains(l.A) && line.Contains(l.B);
+    var route=kin.path.Zip(kin.path.Skip(1),(a,b)=>(Math.Min(a,b),Math.Max(a,b))).ToHashSet();
+<main>
+<div id="canvas">
+    <div id="world" class="@(Compact?"compact-line":"")">
+        <svg width="1" height="1" overflow="visible">
+            @foreach(var l in visible.Where(l=>l.Couple)){
+                var a=positions[l.A]; var b=positions[l.B];
+                <path class="@(Direct(l) || route.Contains((Math.Min(l.A,l.B),Math.Max(l.A,l.B)))?"trace":ShowingLine?"faded":"")" d="@($"M{a.x} {a.y} H{(a.x+b.x)/2} V{b.y} H{b.x}")"/>
+                <rect class="@(Direct(l)?"joint":ShowingLine?"faded":"")" x="@((a.x+b.x)/2-4)" y="@((a.y+b.y)/2-4)" width="8" height="8" />
+            }
+            @foreach(var group in visible.Where(l=>!l.Couple).GroupBy(l=>l.B)){
+                var child=positions[group.Key];
+                var parents=group.Select(l=>positions[l.A]).ToList();
+                var mid=(parents.Max(a=>a.y)+child.y)/2;
+                var joint=parents.Count==2 && parents[0].y==parents[1].y && Math.Abs(parents[0].x-parents[1].x)==228 &&
+                    tree.Links.Any(l=>l.Couple && group.Any(e=>e.A==l.A) && group.Any(e=>e.A==l.B));
+                var highlighted=group.Any(l=>Direct(l) || route.Contains((Math.Min(l.A,l.B),Math.Max(l.A,l.B))));
+                if(joint && (!ShowingLine || group.All(Direct) || !highlighted)){
+                    var x=(parents[0].x+parents[1].x)/2;
+                    <path class="@(highlighted?"trace":ShowingLine?"faded":"")" d="@($"M{x} {parents[0].y} V{mid} H{child.x} V{child.y}")"/>
+                }else {
+                    foreach(var link in group){
+                        var a=positions[link.A];
+                        <path class="@(Direct(link) || route.Contains((Math.Min(link.A,link.B),Math.Max(link.A,link.B)))?"trace":ShowingLine?"faded":"")" d="@($"M{a.x} {a.y} V{mid} H{child.x} V{child.y}")"/>
+                    }
+                }
+            }
+        </svg>
+        @foreach(var p in tree.People){
+            if(hidden.Contains(p.Id)) continue;
+            var a=positions[p.Id];
+            var birth = LifeDate.Parse(p.Birth);
+            var death = LifeDate.Parse(p.Death);
+            <button title="@($"{p.DisplayName()} · {birth.Format()} — {death.Format()}")" @key="p.Id" class="person @(ShowingLine ? line.Contains(p.Id)?"direct":"faded":"") @(kin.path.Contains(p.Id)?"onpath":"") @(selected==p.Id?"active":"")" data-id="@p.Id" data-private="@(p.Status=="Умер"?"no":"yes")"
+                    style="left:@(a.x-96)px;top:@(a.y-44)px" @onclick="()=>Select(p.Id)">
+                @if(p.Photo!=""){<img class="avatar" alt="" src="@p.Photo" />}else{<span class="avatar">@Initials(p)</span>}
+                <span>
+                    <b>@(!Compact && folded.Contains(p.Id)?"⊕ ":"")@p.Name</b>
+                    @if (p.MaidenName != "") { <span class="maiden">урожд. @p.MaidenName</span> }
+                    <small>@(p.Birth == "" ? "?" : birth.Format(true)) — @(p.Death=="" && p.Status=="Умер"?"†":death.Format(true))</small>
+                </span>
+            </button>
+            @if(selected==p.Id && draft==null && !audit){
+                <div class="quick" style="left:@(a.x-110)px;top:@(a.y+46)px">
+                    @foreach(var role in new[]{"Отец","Мать","Партнёр","Ребёнок"}){
+                        <button @onclick="()=>Begin(role)">+@role</button>
+                    }
+                    @if(!Compact && tree.Links.Any(l=>!l.Couple && l.A==selected)){
+                        <button title="Свернуть или раскрыть потомков" @onclick="ToggleBranch">@(folded.Contains(selected)?"▼":"▲")</button>
+                    }
+                </div>
+            }
+        }
+    </div>
+    @if(tree.People.Count==0){<button class="empty" @onclick="()=>Add(false)">+ Добавить первого человека</button>}
+    <div class="zoom">
+        <button title="Уменьшить" @onclick="()=>Zoom(.8)">−</button>
+        <button id="scale" title="Исходный масштаб" @onclick="ResetZoom">100%</button>
+        <button title="Увеличить" @onclick="()=>Zoom(1.25)">+</button>
+        <button title="Показать всё" @onclick="FitView">@Icon("38-fullscreen")</button>
+    </div>
+</div>
+@if(draft is {} entry){
+    <aside @key="0">
+        <strong>@(relation==""?"Новый человек":relation+" · "+current?.Name)</strong>
+        <Profile person="entry" Changed="v=>draft=v" />
+        <div class="row actions">
+            <button @onclick="()=>draft=null">Отмена</button>
+            <button class="primary" @onclick="Create">Создать</button>
+        </div>
+    </aside>
+}else if(audit){
+    var issues=tree.Issues().ToList();
+    <aside>
+        <div class="row"><strong>Проверка · @issues.Count</strong><span class="space"></span><button @onclick="()=>audit=false">Закрыть</button></div>
+        @if(issues.Count==0){<p>Проблем не найдено</p>}
+        @foreach(var issue in issues){
+            var record=tree.People.First(x=>x.Id==issue.id);
+            <button @onclick="()=>Find(record)">@record.DisplayName() · @issue.reason</button>
+        }
+    </aside>
+}else if(details && current is {} person){
+<aside @key="selected">
+    <div class="row"><strong>Карточка</strong><span class="space"></span>
+        <button title="Скрыть карточку" @onclick="CloseDetails">@Icon("23-close")</button>
+    </div>
+    <div class="tabs">
+        @foreach(var tab in new[]{"Основное","Семья","Родство"}){
+            <button class="@(panel==tab?"primary":"")" @onclick="()=>panel=tab">@tab</button>
+        }
+    </div>
+    @if(panel=="Основное"){
+        <Profile person="person" Changed="UpdatePerson" />
+    }else if(panel=="Родство"){
+        <label>Родство с человеком · @person.Name
+            <select value="@target" @onchange="Compare">
+                <option value="0">Выберите человека</option>
+                @foreach(var q in tree.People.Where(q=>q.Id!=selected)){
+                    <option value="@q.Id">@q.DisplayName() @q.Birth</option>
+                }
+            </select>
+        </label>
+        <h3>@kin.label</h3>
+        @foreach(var id in kin.path){
+            var member=tree.People.First(x=>x.Id==id);
+            <button @onclick="()=>Find(member)">@member.DisplayName()</button>
+        }
+    }else{
+    <div class="row actions">
+        <button disabled="@Compact" @onclick="ToggleBranch">@(folded.Contains(selected)?"Раскрыть потомков":"Свернуть потомков")</button>
+    </div>
+    <h3>Связи</h3>
+    @foreach(var l in tree.Links.Where(l=>l.A==selected || l.B==selected)){
+        var q=tree.People.First(p=>p.Id==(l.A==selected?l.B:l.A));
+        <div class="relation">
+            <button @onclick="()=>Find(q)"><small>@q.Role(l,selected)</small>@q.DisplayName()</button>
+            <button title="Убрать связь" @onclick="()=>Change(t=>t.Links.Remove(l))">@Icon("23-close")</button>
+        </div>
+    }
+    <div class="row">
+        <select aria-label="Родство" @bind="kind"><option>Родитель</option><option>Партнёр</option><option>Ребёнок</option></select>
+        <select aria-label="Человек" @bind="other"><option value="0">Новый человек</option>
+            @foreach(var p in tree.People.Where(p=>p.Id!=selected)){<option value="@p.Id">@p.DisplayName()</option>}
+        </select>
+    </div>
+    <button @onclick="()=>Add(true)">@Icon("17-add") Добавить связь</button>
+    }
+    <button class="danger" @onclick="Delete">@Icon("19-delete") Удалить человека</button>
+</aside>
+}
+</main>
+@if(explore){
+    <Explore Model="tree" Close="()=>explore=false" Open="OpenEntry" />
+}
+<footer>Людей — @tree.People.Count <span>Связей — @tree.Links.Count</span><span class="space"></span> @tree.Name</footer>
+}

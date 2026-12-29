@@ -1,0 +1,83 @@
+<div class="portrait">
+    @if(person.Photo!=""){
+        <img src="@person.Photo" alt="Фото" />
+        <button @onclick="RemovePhoto">Убрать</button>
+    }
+    <label class="btn">@(person.Photo==""?"Добавить фото":"Заменить")<InputFile OnChange="Photo" accept="image/jpeg,image/png,image/webp" /></label>
+</div>
+@if(warning!=""){<div class="danger" role="alert">@warning</div>}
+@if(legacy){
+    <label>ФИО из старой записи<input value="@person.Name" @onchange="e=>Update(person with { Name=Value(e) })" /></label>
+    <button @onclick="SplitName">Разделить ФИО</button>
+}else{
+    <label>Фамилия<input value="@person.Surname" @onchange="e=>Update(person.Named(person.Given,person.Middle,Value(e)))" /></label>
+    <div class="row">
+        <label>Имя<input value="@person.Given" @onchange="e=>Update(person.Named(Value(e),person.Middle,person.Surname))" /></label>
+        <label>Отчество<input value="@person.Middle" @onchange="e=>Update(person.Named(person.Given,Value(e),person.Surname))" /></label>
+    </div>
+}
+<div class="row">
+    <label>Пол<select value="@person.Sex" @onchange="e=>Update(person with {Sex=Value(e)})">
+        <option value="">Не указан</option><option value="Ж">Женский</option><option value="М">Мужской</option>
+    </select></label>
+    <label>Статус<select value="@person.Status" @onchange="e=>Update(person with {Status=Value(e)})">
+        <option value="">Неизвестно</option><option value="Жив">Жив(а)</option><option value="Умер">Умер(ла)</option>
+    </select></label>
+</div>
+    <label>Девичья фамилия<input value="@person.MaidenName" @onchange="e=>Update(person with {MaidenName=Value(e)})" /></label>
+    <div class="dates">
+        <LifeDateField Label="Рождение" Value="@person.Birth" ValueChanged="v=>Update(person with {Birth=v})" />
+        <LifeDateField Label="Смерть" Value="@person.Death" ValueChanged="v=>Update(person with {Death=v})" />
+    </div>
+    @if ((person.Status != "Умер" || person.Death != "") && LifeDate.Summary(person.Birth, person.Death, DateOnly.FromDateTime(DateTime.Today)) is { Length: > 0 } summary)
+    {
+        <div class="age" role="status">@summary</div>
+    }
+    <label>Место рождения<input value="@person.Place" @onchange="e=>Update(person with {Place=Value(e)})" /></label>
+    <label>Место смерти<input value="@person.DeathPlace" @onchange="e=>Update(person with {DeathPlace=Value(e)})" /></label>
+    <label>Источники<textarea rows="2" placeholder="Архив, документ или ссылка" value="@person.Sources" @onchange="e=>Update(person with {Sources=Value(e)})"></textarea></label>
+    <label>Заметки<textarea rows="4" value="@person.Notes" @onchange="e=>Update(person with {Notes=Value(e)})"></textarea></label>
+
+<h3>События жизни</h3>
+@for(int i=0;i<person.Events.Length;i++){
+    var index=i;
+    var item=person.Events[index];
+    <section class="milestone">
+        <label>Событие<input value="@item.Title" @onchange="e=>SetEvent(index,item with {Title=Value(e)})" /></label>
+        <LifeDateField Label="Дата события" Value="@item.Date" ValueChanged="v=>SetEvent(index,item with {Date=v})" />
+        <label>Место события<input value="@item.Place" @onchange="e=>SetEvent(index,item with {Place=Value(e)})" /></label>
+        <button class="danger" @onclick="()=>SetEvent(index,null)">Удалить событие</button>
+    </section>
+}
+<button @onclick="AddEvent">+ Событие</button>
+@code {
+    Task AddEvent()=>Update(person with {Events=[..person.Events,new Milestone("Новое событие")]});
+    Task SetEvent(int index,Milestone? value){
+        var items=person.Events.ToList();
+        if(value==null) items.RemoveAt(index);
+        else items[index]=value;
+        return Update(person with {Events=items.ToArray()});
+    }
+    [Parameter] public Person person {get;set;} = default!;
+    [Parameter] public EventCallback<Person> Changed {get;set;}
+    bool legacy => person.Name!="" && person.Given=="" && person.Surname=="" && person.Middle=="";
+    string warning="";
+    static string Value(ChangeEventArgs e)=>e.Value?.ToString()?.Trim()??"";
+    Task Update(Person next)=>Changed.InvokeAsync(next);
+    Task SplitName(){
+        var words=person.Name.Split(' ',StringSplitOptions.RemoveEmptyEntries);
+        return Update(person.Named(words[0],string.Join(" ",words.Skip(1).SkipLast(1)),words.Length>1?words[^1]:""));
+    }
+    Task RemovePhoto()=>Update(person with {Photo=""});
+    async Task Photo(InputFileChangeEventArgs e){
+        warning="";
+        try{
+            var file=await e.File.RequestImageFileAsync("image/jpeg",256,256);
+            if(file.ContentType!="image/jpeg") throw new InvalidDataException();
+            await using var stream=file.OpenReadStream(150000);
+            using var buffer=new MemoryStream();
+            await stream.CopyToAsync(buffer);
+            await Update(person with {Photo="data:image/jpeg;base64,"+Convert.ToBase64String(buffer.ToArray())});
+        }catch{warning="Не удалось загрузить фото. Выберите другое изображение.";}
+    }
+}

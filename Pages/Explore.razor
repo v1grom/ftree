@@ -1,0 +1,156 @@
+@using System.Net.Http.Json
+@inject NavigationManager Navigation
+<section class="explore" aria-label="Обзор семьи">
+    <div class="row switches">
+        @foreach(var name in new[]{"Хронология","Карта","Статистика"}){
+            <button class="@(Mode==name?"primary":"")" @onclick="()=>Mode=name">@name</button>
+        }
+        <span class="space"></span>
+        <button @onclick="()=>Close.InvokeAsync()">К дереву ×</button>
+    </div>
+    @if(Mode!="Статистика"){
+        <div class="row filters">
+            <input aria-label="Поиск событий" placeholder="Человек, событие, место" @bind="query" @bind:event="oninput" />
+            <select aria-label="Участник" @bind="who">
+                <option value="0">Вся семья</option>
+                @foreach(var p in Model.People.OrderBy(p=>p.Name)){
+                    <option value="@p.Id">@p.DisplayName() @p.Birth</option>
+                }
+            </select>
+            @if(subset!=null){<button @onclick="()=>subset=null">Все годы ×</button>}
+            <span>@filtered.Count событий</span>
+        </div>
+    }
+    @if(Mode=="Хронология"){
+        @if(filtered.Count==0){<p>Нет событий. Укажите даты жизни или добавьте событие в карточке.</p>}
+        @foreach(var group in filtered.GroupBy(e=>e.Year)){
+            <section class="period">
+                <h3>@(group.Key?.ToString()??"Без точного года")</h3>
+                <div>
+                    @foreach(var e in group){ @Line(e) }
+                </div>
+            </section>
+        }
+    }else if(Mode=="Карта"){
+        var places=filtered.Where(e=>e.Event.Place!="").GroupBy(e=>Entry.Locate(e.Event.Place,cities)).ToList();
+        var points=places.Where(g=>g.Key!=null).ToList();
+        var missing=places.FirstOrDefault(g=>g.Key==null);
+        var focus=points.FirstOrDefault(g=>g.Key==chosen);
+        var coords=points.Select(g=>g.Key!.Value).DefaultIfEmpty().ToArray();
+        var west=coords.Min(pt=>pt.x);
+        var east=coords.Max(pt=>pt.x);
+        var north=coords.Max(pt=>pt.y);
+        var south=coords.Min(pt=>pt.y);
+        var autoScale=Math.Clamp(Math.Min(280/Math.Max(1,east-west),130/Math.Max(1,north-south)),1,32);
+        var scale=focus!=null ? zoom : world || points.Count==0 ? 1 : autoScale;
+        var left=Math.Clamp(50-(180+(focus?.Key?.x??(west+east)/2))/3.6*scale,100-100*scale,0);
+        var top=Math.Clamp(50-(90-(focus?.Key?.y??(north+south)/2))/1.8*scale,100-100*scale,0);
+        <div class="atlas">
+            <div>
+                <div class="viewport">
+                    <div class="earth" style="@FormattableString.Invariant($"width:{scale*100}%;height:{scale*100}%;left:{left}%;top:{top}%")">
+                        @foreach(var g in points){
+                            var pt=g.Key!.Value;
+                            <button class="pin @(focus==g?"primary":"")" title="@g.First().Event.Place"
+                                style="@FormattableString.Invariant($"left:{(180+pt.x)/3.6}%;top:{(90-pt.y)/1.8}%")"
+                                @onclick="()=>Focus(pt)">@g.Count()@if(scale>=5){<span>@g.First().Event.Place.Split('@')[0]</span>}</button>
+                        }
+                    </div>
+                </div>
+                <div class="row">
+                    <button @onclick="()=>{chosen=null;world=!world;}">@(world?"Все места":"Весь мир")</button>
+                    @if(focus!=null){
+                        <button @onclick="()=>zoom=Math.Max(1,zoom/2)">−</button>
+                        <span>@zoom×</span>
+                        <button @onclick="()=>zoom=Math.Min(128,zoom*2)">+</button>
+                    }
+                    <span class="space"></span>Natural Earth
+                </div>
+                <p>Выберите место на карте или в списке. Цифры показывают число событий. Для уточнения координат запишите место в формате «Тверь @@ 56.86, 35.89».</p>
+                @if(loadError){<p role="alert">Справочник городов недоступен. Отображаются только ручные координаты.</p>}
+            </div>
+            <div>
+                @if(focus!=null){
+                    <h3>@focus.First().Event.Place</h3>
+                    @foreach(var e in focus){@Line(e)}
+                }
+                <h3>Места · @points.Count</h3>
+                @foreach(var g in points.OrderByDescending(g=>g.Count())){
+                    <button class="listing" @onclick="()=>Focus(g.Key!.Value)">@g.First().Event.Place <span class="space"></span>@g.Count()</button>
+                }
+                @if(missing!=null){
+                    <h3>Уточните место · @missing.Count()</h3>
+                    @foreach(var e in missing){@Line(e)}
+                }
+                @if(places.Count==0){<p>Нет событий с указанным местом.</p>}
+            </div>
+        </div>
+    }else{
+        var people=Model.People;
+        var ages=people.Where(p=>p.Lifetime()!=null).OrderByDescending(p=>p.Lifetime()).ToList();
+        var years=people.Select(p=>new Entry(p,new Milestone("Рождение",p.Birth,p.Place))).Where(e=>e.When.Mode is not (Precision.Before or Precision.After) && e.Year!=null).GroupBy(e=>e.Year!.Value/10*10).OrderBy(g=>g.Key).ToList();
+        <div class="metrics">
+            <div>Людей<b>@people.Count</b></div>
+            <div>Поколений<b>@Model.Generations()</b></div>
+            <div>Пар<b>@Model.Links.Count(l=>l.Couple)</b></div>
+            <div>Событий<b>@entries.Count</b></div>
+        </div>
+        <div class="reports">
+            <section>
+                <h3>Рождения по десятилетиям</h3>
+                <p>По указанному году, для периода — по началу. Границы «до» и «после» исключены.</p>
+                @foreach(var group in years){
+                    <button class="listing" @onclick="()=>Show(group.ToList())">
+                        @(group.Key)-е <meter min="0" max="@years.Max(g=>g.Count())" value="@group.Count()"></meter> @group.Count()
+                    </button>
+                }
+                @if(years.Count==0){<p>Нет данных о годах рождения.</p>}
+            </section>
+            <section>
+                <h3>Фамилии</h3>
+                @foreach(var group in people.Where(p=>p.Surname!="").GroupBy(p=>p.Surname,StringComparer.OrdinalIgnoreCase).OrderByDescending(g=>g.Count()).Take(10)){
+                    <div class="listing">@group.Key <span class="space"></span>@group.Count()</div>
+                }
+                <p>Без отдельной фамилии · @people.Count(p=>p.Surname=="")</p>
+                <h3>Продолжительность жизни</h3>
+                @if(ages.Count>0){
+                    <p>В среднем @ages.Average(p=>p.Lifetime()!.Value).ToString("F1") г. по точным датам рождения и смерти · @ages.Count чел.</p>
+                    @foreach(var p in ages.Take(5)){
+                        <button class="listing" @onclick="()=>Open.InvokeAsync(p)">@p.Name <span class="space"></span>@p.Lifetime() г.</button>
+                    }
+                }else{<p>Нужны точные даты рождения и смерти.</p>}
+            </section>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter] public Tree Model {get;set;}=default!;
+    [Parameter] public EventCallback<Person> Open {get;set;}
+    [Parameter] public EventCallback Close {get;set;}
+    string Mode="Хронология", query="";
+    int who,zoom=8;
+    bool loadError,world;
+    (double x,double y)? chosen;
+    Dictionary<string,double[]> cities=new(StringComparer.OrdinalIgnoreCase);
+    List<Entry> entries=[];
+    List<Entry>? subset;
+    List<Entry> filtered => (subset??entries).Where(e=>(who==0 || e.Owner.Id==who) &&
+        $"{e.Owner.DisplayName()} {e.Event.Title} {e.Event.Place} {e.Event.Date}".Contains(query.Trim(),StringComparison.OrdinalIgnoreCase)).ToList();
+    void Focus((double x,double y) pt){chosen=pt;world=false;zoom=32;}
+    void Show(List<Entry> events){subset=events;Mode="Хронология";query="";who=0;}
+    protected override async Task OnInitializedAsync(){
+        entries=Model.Timeline();
+        try{
+            using var client=new HttpClient();
+            var data=await client.GetFromJsonAsync<Dictionary<string,double[]>>(Navigation.ToAbsoluteUri("cities.json"));
+            if(data==null) loadError=true;
+            else foreach(var pair in data)
+                if(pair.Value is {Length:>=2}) cities.TryAdd(pair.Key,pair.Value);
+        }catch(Exception ex) when(ex is HttpRequestException or System.Text.Json.JsonException or NotSupportedException or OperationCanceledException){loadError=true;}
+    }
+    RenderFragment Line(Entry e)=> @<button class="listing" @onclick="()=>Open.InvokeAsync(e.Owner)">
+        <span><b>@e.Event.Title · @e.Owner.DisplayName()</b><br/>@e.Event.Place</span>
+        <span class="space"></span>@e.When.Format()
+    </button>;
+}

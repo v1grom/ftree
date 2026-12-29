@@ -1,0 +1,99 @@
+<div class="life-date">
+    <label>@Label
+        <select aria-label="@($"Точность · {Label}")" value="@mode" @onchange="Switch">
+            <option value="Exact">Точная дата</option>
+            <option value="Year">Год</option>
+            <option value="Around">Около</option>
+            <option value="Before">До</option>
+            <option value="After">После</option>
+            <option value="Range">Период</option>
+            <option value="Text">Текст</option>
+        </select>
+    </label>
+    @if (mode == Precision.Exact)
+    {
+        <input aria-label="@Label" type="date" min="0001-01-01" max="9999-12-31" value="@start" @onchange="SetStart" />
+    }
+    else if (mode == Precision.Text)
+    {
+        <input aria-label="@Label" value="@start" @onchange="SetStart" placeholder="Весна 1910" />
+    }
+    else
+    {
+        <input aria-label="@Label" inputmode="numeric" maxlength="4" placeholder="ГГГГ" value="@start" @onchange="SetStart" />
+        @if (mode == Precision.Range)
+        {
+            <input aria-label="@($"Конец периода · {Label}")" inputmode="numeric" maxlength="4" placeholder="По год" value="@end" @onchange="SetEnd" />
+        }
+    }
+    @if (message != "")
+    {
+        <div role="alert">@message @if (Value != "") { <span>Сохранено — @Value</span> }</div>
+    }
+    @if (Value != "" || message != "")
+    {
+        <button class="clear-date" @onclick="Clear" aria-label="@($"Очистить · {Label}")">Очистить</button>
+    }
+</div>
+
+@code {
+    [Parameter] public string Label { get; set; } = "";
+    [Parameter] public string Value { get; set; } = "";
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+    string? previous;
+    string start = "", end = "", message = "";
+    Precision mode;
+
+    protected override void OnParametersSet()
+    {
+        if (previous == Value) return;
+        previous = Value;
+        (mode, start, end) = LifeDate.Parse(Value);
+        message = "";
+    }
+
+    Task Switch(ChangeEventArgs args)
+    {
+        var next = Enum.Parse<Precision>(args.Value!.ToString()!);
+        if (next == Precision.Text) start = Value;
+        else if (next == Precision.Exact) start = "";
+        else if (mode == Precision.Exact && start.Length == 10) start = start[..4];
+        else if (!LifeDate.IsYear(start)) start = "";
+        mode = next;
+        end = "";
+        if (start == "" && Value == "") { message = ""; return Task.CompletedTask; }
+        return Commit();
+    }
+
+    Task SetStart(ChangeEventArgs args)
+    {
+        start = args.Value?.ToString()?.Trim() ?? "";
+        return Commit();
+    }
+
+    Task SetEnd(ChangeEventArgs args)
+    {
+        end = args.Value?.ToString()?.Trim() ?? "";
+        return Commit();
+    }
+
+    Task Clear()
+    {
+        message = start = end = "";
+        return ValueChanged.InvokeAsync("");
+    }
+
+    async Task Commit()
+    {
+        message = "";
+        if (start == "" && end == "" && Value == "") return;
+        if (mode == Precision.Exact)
+        {
+            if (start == "" || LifeDate.Parse(start).Mode != Precision.Exact) message = "Укажите полную дату.";
+        }
+        else if (mode != Precision.Text && !LifeDate.IsYear(start)) message = "Введите 4 цифры года.";
+        else if (mode == Precision.Range && (!LifeDate.IsYear(end) || string.CompareOrdinal(start, end) > 0))
+            message = "Укажите конечный год не раньше начального.";
+        if (message == "") await ValueChanged.InvokeAsync(new LifeDate(mode, start, end).Format());
+    }
+}

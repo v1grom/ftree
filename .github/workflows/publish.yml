@@ -1,0 +1,64 @@
+name: Build and publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'v1grom/kindred'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    concurrency:
+      group: kindred-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check tree layout, links and serialization
+        run: dotnet run --project tests/Checks.csproj -c Release
+
+      - name: Build static site
+        run: |
+          dotnet publish Kindred.csproj -c Release -o "$RUNNER_TEMP/site"
+          cd "$RUNNER_TEMP/site/wwwroot"
+          test -s index.html
+          test -s service-worker-assets.js
+          test -s _framework/dotnet.js
+          grep -Fq '"_framework/dotnet.js"' service-worker-assets.js
+          if grep -Fq 'type="importmap"' index.html; then
+            echo "Inline import maps are blocked by the application CSP"
+            exit 1
+          fi
+          echo "$GITHUB_SHA" > revision.txt
+          tar -czf "$RUNNER_TEMP/site.tar.gz" .
+
+      - name: Deploy and verify
+        env:
+          SSH_KEY: ${{ secrets.FTREE_KEY }}
+          HOST_KEY: ${{ secrets.FTREE_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/kindred"
+          trap 'rm -f "$key" "$key.hosts"' EXIT
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > "$key"
+          printf '%s\n' "$HOST_KEY" | tr -d '\r' > "$key.hosts"
+          unset SSH_KEY HOST_KEY
+          ssh -T -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$key.hosts" \
+            ftree@kindred.sunduk.one < "$RUNNER_TEMP/site.tar.gz"
+          url=https://kindred.sunduk.one
+          test "$(curl -fsS --retry 3 "$url/revision.txt")" = "$GITHUB_SHA"
+          curl -fsS --retry 3 "$url/" | grep -q 'blazor.webassembly'
+          curl -fsS --retry 3 "$url/service-worker-assets.js" -o /dev/null

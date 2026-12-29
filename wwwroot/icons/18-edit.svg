@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="32" height="32" viewBox="0 0 32 32">
+  <title>18-edit</title>
+  <g id="_01_-_Navigation" data-name="01 - Navigation">
+  </g>
+  <g id="_02_-_Files" data-name="02 - Files">
+  </g>
+  <g id="_03_-_Editing" data-name="03 - Editing">
+    <path id="_18-edit" data-name="18-edit" d="M5 27 L7 19 L22 4 L28 10 L13 25 Z M18 8 L24 14 M20 27 L28 27" fill="none" stroke="#17181a" stroke-width="2" stroke-linecap="square" stroke-miterlimit="10"/>
+  </g>
+  <g id="_04_-_Engineering" data-name="04 - Engineering">
+  </g>
+</svg>

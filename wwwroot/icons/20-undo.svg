@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="32" height="32" viewBox="0 0 32 32">
+  <title>20-undo</title>
+  <g id="_01_-_Navigation" data-name="01 - Navigation">
+  </g>
+  <g id="_02_-_Files" data-name="02 - Files">
+  </g>
+  <g id="_03_-_Editing" data-name="03 - Editing">
+    <path id="_20-undo" data-name="20-undo" d="M11 5 L4 12 L11 19 M5 12 L21 12 L27 18 L27 21 L23 25 L14 25" fill="none" stroke="#17181a" stroke-width="2" stroke-linecap="square" stroke-miterlimit="10"/>
+  </g>
+  <g id="_04_-_Engineering" data-name="04 - Engineering">
+  </g>
+</svg>

@@ -1,0 +1,14 @@
+bin/
+obj/
+.design/
+.serena/
+.vs/
+.idea/
+*.user
+*.log
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+.DS_Store

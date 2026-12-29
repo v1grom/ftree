@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="32" height="32" viewBox="0 0 32 32">
+  <title>33-theme</title>
+  <g id="_05_-_Window" data-name="05 - Window">
+    <path id="_33-theme" data-name="33-theme" d="M16 4 C9.373 4 4 9.373 4 16 C4 22.627 9.373 28 16 28 C22.627 28 28 22.627 28 16 C28 9.373 22.627 4 16 4 Z M16 4 L16 28 M16 10 L26 10 M16 16 L28 16 M16 22 L26 22" fill="none" stroke="#17181a" stroke-width="2" stroke-miterlimit="10"/>
+  </g>
+  <g id="_01_-_Navigation" data-name="01 - Navigation">
+  </g>
+  <g id="_02_-_Files" data-name="02 - Files">
+  </g>
+  <g id="_03_-_Editing" data-name="03 - Editing">
+  </g>
+  <g id="_04_-_Workspace" data-name="04 - Workspace">
+  </g>
+</svg>

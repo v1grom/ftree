@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'">
+<title>Kindred · Родословная</title>
+<base href="/">
+<link rel="preload" id="webassembly" />
+<link rel="icon" href="mark.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">Загрузка Kindred…</div>
+<div id="blazor-error-ui">Ошибка приложения. <a href=".">Перезагрузить</a></div>
+<dialog id="poster" aria-labelledby="poster-title">
+    <form method="dialog" class="row"><strong id="poster-title">Печать и изображения</strong><span class="space"></span><button>Закрыть</button></form>
+    <p>На изображении видны все раскрытые ветки. Для резервной копии используйте экспорт JSON.</p>
+    <img alt="Предпросмотр древа">
+    <div class="row">
+        <label><input type="checkbox" name="photos" checked> Фотографии</label>
+        <label><input type="checkbox" name="privacy"> Скрыть живых и людей с неизвестным статусом</label>
+    </div>
+    <output></output>
+    <div class="row">
+        <button data-svg>Скачать SVG</button>
+        <button data-png>Скачать PNG</button>
+        <button class="primary" data-print>Печать / PDF</button>
+    </div>
+</dialog>
+<script src="poster.js"></script>
+<script src="view.js"></script>
+<script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
+<script src="sw-register.js"></script>
+</body></html>
