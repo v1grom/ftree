@@ -7,13 +7,36 @@
 <title>Kindred · Родословная</title>
 <base href="/">
 <link rel="preload" id="webassembly" />
-<link rel="icon" href="mark.svg">
+<link rel="icon" type="image/svg+xml" href="mark-16.svg">
+<link rel="alternate icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#E90765">
 <link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/boot.css">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-<div id="app">Загрузка Kindred…</div>
+<div id="boot" data-state="enter" role="status" aria-live="polite">
+    <div class="boot__inner">
+        <svg class="boot__mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <rect class="k-stem" x="2" y="2" width="6" height="28"/>
+            <rect class="k-hub" x="8" y="12" width="8" height="8"/>
+            <g transform="translate(12 16) rotate(-36.87)">
+                <path class="k-arm" d="M0 3.25L20.062 3.25L22.8 -0.4L19 -3.25L0 -3.25Z"/>
+            </g>
+            <g transform="translate(12 16) rotate(36.87)">
+                <path class="k-arm" d="M0 3.25L19 3.25L22.8 0.4L20.062 -3.25L0 -3.25Z"/>
+            </g>
+            <rect class="k-pulse k-pulse-stem" x="0" y="0" width="3" height="3"/>
+            <rect class="k-pulse k-pulse-arm k-pulse-top" x="0" y="0" width="3" height="3"/>
+            <rect class="k-pulse k-pulse-arm k-pulse-bottom" x="0" y="0" width="3" height="3"/>
+        </svg>
+        <p class="boot__text">Загрузка Kindred…</p>
+        <noscript><p class="boot__note">Для работы Kindred включите JavaScript.</p></noscript>
+    </div>
+</div>
+<div id="app"></div>
 <div id="blazor-error-ui">Ошибка приложения. <a href=".">Перезагрузить</a></div>
 <dialog id="poster" aria-labelledby="poster-title">
     <form method="dialog" class="row"><strong id="poster-title">Печать и изображения</strong><span class="space"></span><button>Закрыть</button></form>
@@ -30,6 +53,7 @@
         <button class="primary" data-print>Печать / PDF</button>
     </div>
 </dialog>
+<script src="boot.js"></script>
 <script src="poster.js"></script>
 <script src="view.js"></script>
 <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>

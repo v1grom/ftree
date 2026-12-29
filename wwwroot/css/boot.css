@@ -1,0 +1,272 @@
+/* Загрузочный экран Kindred.
+   Тайминги повторяют сцены brand/Kindred-Load.anicraft: 50 кадров/с,
+   появление 60 кадров (1,2 с), ожидание 120 (2,4 с), завершение 36 (0,72 с). */
+
+#boot {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--text);
+    opacity: 1;
+    transition: opacity .28s ease;
+    isolation: isolate;
+}
+
+#boot.is-done {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.boot__inner {
+    display: grid;
+    justify-items: center;
+    gap: 16px;
+    max-width: 28ch;
+    text-align: center;
+}
+
+#boot .boot__mark {
+    position: static;
+    display: block;
+    width: clamp(96px, 22vmin, 144px);
+    height: auto;
+    overflow: visible;
+    color: var(--brand);
+    fill: currentColor;
+}
+
+/* app.css задаёт svg, path и rect на весь документ; возвращаем знаку его заливку. */
+#boot .boot__mark rect,
+#boot .boot__mark path {
+    fill: currentColor;
+    stroke: none;
+}
+
+#boot .boot__mark .k-pulse {
+    fill: var(--bg);
+    opacity: 0;
+}
+
+.boot__text {
+    margin: 0;
+    font: 400 15px/1.4 var(--font-sans);
+    color: var(--text2);
+}
+
+.boot__note {
+    margin: 0;
+    font: 400 13px/1.4 var(--font-sans);
+    color: var(--text2);
+}
+
+/* Появление: ствол 0–0,68 с, узел 0,44–0,80 с, ветви 0,60–1,18 с. */
+.boot__mark .k-stem,
+.boot__mark .k-hub,
+.boot__mark .k-arm {
+    transform-box: fill-box;
+}
+
+.boot__mark .k-stem {
+    transform-origin: 50% 100%;
+}
+
+.boot__mark .k-hub {
+    transform-origin: 50% 50%;
+}
+
+.boot__mark .k-arm {
+    transform-origin: 0 50%;
+}
+
+@keyframes k-stem-in {
+    from { transform: scaleY(0); }
+    to { transform: scaleY(1); }
+}
+
+@keyframes k-hub-in {
+    from { transform: scale(0); }
+    to { transform: scale(1); }
+}
+
+@keyframes k-arm-in {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+}
+
+#boot[data-state="enter"] .k-stem {
+    animation: k-stem-in .68s cubic-bezier(.37, 0, .63, 1) both;
+}
+
+#boot[data-state="enter"] .k-hub {
+    animation: k-hub-in .36s cubic-bezier(.215, .61, .355, 1) .44s both;
+}
+
+#boot[data-state="enter"] .k-arm {
+    animation: k-arm-in .58s cubic-bezier(.37, 0, .63, 1) .6s both;
+}
+
+/* Ожидание: квадрат идёт вверх по стволу, проходит узел, делится на две ветви. */
+@keyframes k-wait-stem-move {
+    0% {
+        transform: translate(3.5px, 32.75px);
+        animation-timing-function: cubic-bezier(.37, 0, .63, 1);
+    }
+    16.667% {
+        transform: translate(3.5px, 14.5px);
+        animation-timing-function: cubic-bezier(.37, 0, .63, 1);
+    }
+    23.333% {
+        transform: translate(10.5px, 14.5px);
+        animation-timing-function: linear;
+    }
+    28.333%, 100% {
+        transform: translate(10.5px, 14.5px);
+    }
+}
+
+@keyframes k-wait-stem-fade {
+    0%, 28.333% { opacity: 1; }
+    28.334%, 100% { opacity: 0; }
+}
+
+@keyframes k-wait-arm-top-move {
+    0%, 28.333% {
+        transform: translate(10.5px, 14.5px);
+        animation-timing-function: cubic-bezier(.37, 0, .63, 1);
+    }
+    60%, 100% {
+        transform: translate(21.5px, 6.25px);
+    }
+}
+
+@keyframes k-wait-arm-bottom-move {
+    0%, 28.333% {
+        transform: translate(10.5px, 14.5px);
+        animation-timing-function: cubic-bezier(.37, 0, .63, 1);
+    }
+    60%, 100% {
+        transform: translate(21.5px, 22.75px);
+    }
+}
+
+@keyframes k-wait-arm-fade {
+    0%, 28.333% { opacity: 0; }
+    28.334% { opacity: 1; }
+    53.333% { opacity: 1; }
+    65%, 100% { opacity: 0; }
+}
+
+#boot[data-state="wait"] .k-pulse-stem {
+    animation:
+        k-wait-stem-move 2.4s linear infinite,
+        k-wait-stem-fade 2.4s linear infinite;
+}
+
+#boot[data-state="wait"] .k-pulse-top {
+    animation:
+        k-wait-arm-top-move 2.4s linear infinite,
+        k-wait-arm-fade 2.4s linear infinite;
+}
+
+#boot[data-state="wait"] .k-pulse-bottom {
+    animation:
+        k-wait-arm-bottom-move 2.4s linear infinite,
+        k-wait-arm-fade 2.4s linear infinite;
+}
+
+/* Завершение: один финальный проход импульса и знак замирает целиком. */
+@keyframes k-ready-stem-move {
+    0% {
+        transform: translate(3.5px, 32px);
+        animation-timing-function: cubic-bezier(.37, 0, .63, 1);
+    }
+    22.222% {
+        transform: translate(3.5px, 14.5px);
+        animation-timing-function: cubic-bezier(.37, 0, .63, 1);
+    }
+    33.333% {
+        transform: translate(10.5px, 14.5px);
+        animation-timing-function: linear;
+    }
+    41.667%, 100% {
+        transform: translate(10.5px, 14.5px);
+    }
+}
+
+@keyframes k-ready-stem-fade {
+    0%, 41.667% { opacity: 1; }
+    41.668%, 100% { opacity: 0; }
+}
+
+@keyframes k-ready-arm-top-move {
+    0%, 41.667% {
+        transform: translate(10.5px, 14.5px);
+        animation-timing-function: cubic-bezier(.37, 0, .63, 1);
+    }
+    80.556%, 100% {
+        transform: translate(21.5px, 6.25px);
+    }
+}
+
+@keyframes k-ready-arm-bottom-move {
+    0%, 41.667% {
+        transform: translate(10.5px, 14.5px);
+        animation-timing-function: cubic-bezier(.37, 0, .63, 1);
+    }
+    80.556%, 100% {
+        transform: translate(21.5px, 22.75px);
+    }
+}
+
+@keyframes k-ready-arm-fade {
+    0%, 41.667% { opacity: 0; }
+    41.668% { opacity: 1; }
+    61.111% { opacity: 1; }
+    83.333%, 100% { opacity: 0; }
+}
+
+#boot[data-state="ready"] .k-pulse-stem {
+    animation:
+        k-ready-stem-move .72s linear both,
+        k-ready-stem-fade .72s linear both;
+}
+
+#boot[data-state="ready"] .k-pulse-top {
+    animation:
+        k-ready-arm-top-move .72s linear both,
+        k-ready-arm-fade .72s linear both;
+}
+
+#boot[data-state="ready"] .k-pulse-bottom {
+    animation:
+        k-ready-arm-bottom-move .72s linear both,
+        k-ready-arm-fade .72s linear both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #boot,
+    #boot * {
+        animation: none !important;
+        transition: none !important;
+    }
+
+    .boot__mark .k-stem,
+    .boot__mark .k-hub,
+    .boot__mark .k-arm {
+        transform: none !important;
+    }
+
+    .boot__mark .k-pulse {
+        display: none !important;
+    }
+}
+
+@media print {
+    #boot {
+        display: none;
+    }
+}

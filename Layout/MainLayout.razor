@@ -1,3 +1,13 @@
 ﻿@inherits LayoutComponentBase
+@inject IJSRuntime JS
 
 @Body
+
+@code {
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (!first) return;
+        try { await JS.InvokeVoidAsync("kindredBoot.ready"); }
+        catch (JSException) { }
+    }
+}
