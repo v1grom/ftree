@@ -54,28 +54,78 @@ window.view=(()=>{
         scale=next;
         draw();
     }
-    function init(ref){
+    const small=matchMedia("(max-width:850px)");
+    function readable(id){
+        const cards=[...world.querySelectorAll(".person")];
+        if(!cards.length)return;
+        const active=cards.find(c=>Number(c.dataset.id)===id);
+        if(!active && !small.matches && scale>=.5)return;
+
+        const distance=c=>Math.hypot(c.offsetLeft+96,c.offsetTop+44-168);
+        const middle=cards.reduce((a,b)=>distance(a)<distance(b)?a:b);
+        const focus=active||middle;
+        scale=Math.max(scale,small.matches ? .86 : .78);
+        center(focus.offsetLeft+96,focus.offsetTop+44);
+    }
+    function fitNames(){
+        for(const label of world.querySelectorAll(".person b")){
+            const box=label.parentElement;
+            const key=box.textContent+":"+box.clientWidth;
+            if(label.dataset.measured===key)continue;
+            label.dataset.measured=key;
+            label.style.fontSize="";
+            let size=16;
+            while(box.offsetHeight>74 && size>9) label.style.fontSize=--size+"px";
+        }
+    }
+    function init(ref,id){
         host=ref;
         if(!canvas){
             canvas=document.querySelector("#canvas");
             world=document.querySelector("#world");
+            new MutationObserver(fitNames).observe(world,{childList:true,subtree:true,characterData:true});
+            document.fonts.ready.then(fitNames);
+            const touches=new Map();
+            let pinch=null,blockClick=false;
+            const distance=()=>{
+                const [a,b]=touches.values();
+                return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
+            };
+            canvas.addEventListener("click",e=>{
+                if(blockClick && e.detail){e.stopImmediatePropagation();blockClick=false;}
+            },true);
             canvas.addEventListener("wheel",e=>{
                 e.preventDefault();
                 const box=canvas.getBoundingClientRect();
                 zoom(Math.exp(-e.deltaY*.0015),e.clientX-box.left,e.clientY-box.top);
             },{passive:false});
             canvas.onpointerdown=e=>{
-                if(e.button!==0||drag||e.target.closest(".zoom,.empty,.quick"))return;
-                const card=e.target.closest(".person");
-                (card||canvas).setPointerCapture(e.pointerId);
-                if(card && world.classList.contains("compact-line"))return;
+                blockClick=false;
+                if(e.button!==0||e.target.closest(".zoom,.empty,.quick"))return;
+                const hit=e.target.closest(".person");
+                (hit||canvas).setPointerCapture(e.pointerId);
+                if(e.pointerType==="touch"){
+                    touches.set(e.pointerId,e);
+                    if(touches.size>=2){
+                        pinch=distance(); drag=null; blockClick=true; return;
+                    }
+                }
+                const card=e.pointerType==="touch" || world.classList.contains("compact-line") ? null : hit;
                 drag={id:e.pointerId,card,sx:e.clientX,sy:e.clientY,x,y};
             };
             canvas.onpointermove=e=>{
+                if(touches.has(e.pointerId))touches.set(e.pointerId,e);
+                if(pinch!==null && touches.size>=2){
+                    const [a,b]=touches.values(), box=canvas.getBoundingClientRect();
+                    const next=distance();
+                    if(pinch && next)zoom(next/pinch,(a.clientX+b.clientX)/2-box.left,(a.clientY+b.clientY)/2-box.top);
+                    pinch=next;
+                    return;
+                }
                 if(drag?.id!==e.pointerId)return;
                 const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;
                 if(!drag.moved && Math.hypot(dx,dy)<4)return;
-                drag.moved=true;
+                drag.moved=true; blockClick=true;
                 if(drag.card){
                     drag.dx=Math.round(dx/scale);
                     drag.dy=Math.round(dy/scale);
@@ -83,6 +133,8 @@ window.view=(()=>{
                 }else{x=drag.x+dx;y=drag.y+dy;draw();}
             };
             canvas.onpointerup=canvas.onpointercancel=e=>{
+                touches.delete(e.pointerId);
+                if(touches.size<2)pinch=null;
                 if(drag?.id!==e.pointerId)return;
                 const d=drag;
                 drag=null;
@@ -92,9 +144,10 @@ window.view=(()=>{
                         d.card.offsetLeft+96+d.dx,d.card.offsetTop+44+d.dy);
                 }
             };
-            window.addEventListener("resize",fit);
+            small.addEventListener("change",()=>host.invokeMethodAsync("ScreenChanged",small.matches));
+            window.addEventListener("resize",()=>{if(!small.matches)fit();});
         }
-        fit();
+        fitNames(); fit(); readable(id);
     }
     function theme(){
         const dark=root.dataset.theme==="dark" || (root.dataset.theme!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);
@@ -102,5 +155,5 @@ window.view=(()=>{
         try{localStorage.theme=root.dataset.theme}catch{}
     }
     return {load,save,download,init,zoom,fit,theme,reset:()=>zoom(1/scale),
-        center:(a,b)=>requestAnimationFrame(()=>center(a,b)),wide:()=>innerWidth>850};
+        center:(a,b)=>requestAnimationFrame(()=>{scale=Math.max(scale,.88);center(a,b);}),wide:()=>innerWidth>850};
 })();

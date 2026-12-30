@@ -38,7 +38,7 @@ rect{fill:var(--text2)}
 .person.active{border:2px solid var(--accent);padding:11px}
 .avatar{display:grid;place-items:center;flex:none;width:40px;height:44px;background:var(--hover);font:16px var(--font-mono);color:var(--text2)}
 .active .avatar{background:var(--accent-12);color:var(--text)}
-.person b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:16px;line-height:1.15;overflow-wrap:anywhere}
+.person b{display:block;font-size:16px;line-height:1.06;overflow-wrap:anywhere}
 .person span{min-width:0}
 small{font:12px var(--font-mono);color:var(--text2)}
 .person small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:6px}
@@ -148,4 +148,78 @@ aside>button{overflow-wrap:anywhere}
     #poster[open]{display:block;position:static;margin:0;padding:0;width:100%;height:auto;max-height:none;max-width:none;overflow:visible;border:0}
     #poster::backdrop{background:white}
     #poster img{width:100%;height:95vh;object-fit:contain}
+}
+
+.files{display:contents}
+.menu{display:none}
+.dismiss{position:fixed;inset:0;z-index:4;border:none;background:transparent!important}
+.search:has(section){z-index:6}
+.search section{background:var(--surface);width:min(360px,92vw);right:0;border:1px solid var(--border);box-shadow:0 10px 24px #0002}
+.sorting,aside .sorting{display:flex;align-items:center;gap:8px;font-size:14px;padding:8px;background:var(--surface)}
+.sorting input,.search .sorting input,.filters .sorting input{width:18px;height:18px;min-width:18px;min-height:18px;flex:none;accent-color:var(--accent)}
+.search .sorting{position:sticky;top:0;z-index:1}
+.person{padding:7px;gap:6px}
+.person.active{padding:6px}
+.person>span:last-child{flex:1}
+.person .avatar:not(img){display:none}
+.person img.avatar{width:32px;height:40px}
+.person small{margin-top:3px}
+.person .maiden{white-space:normal;overflow-wrap:anywhere;line-height:1.05}
+.pattern{max-width:170px}
+@media(min-width:851px) and (max-width:1250px){header,nav{flex-wrap:wrap;padding:6px;gap:4px}}
+@media(max-width:850px){
+header,nav{padding:6px 10px;gap:6px;align-items:center}
+header{flex-wrap:nowrap}
+header .title{order:0;flex:1;overflow:hidden;white-space:nowrap;justify-content:start;padding:0 2px}
+header .space,.notice,footer,.files,nav>button:not(.add-person):not(.example),.linebar .segments{display:none}
+.menu{display:flex;order:4;z-index:5}
+header img{width:26px;height:26px}
+header button,nav button,nav input,nav select,.linebar button,.zoom button{min-height:42px}
+nav{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) 42px}
+nav .pattern{width:100%;max-width:none;padding-inline:4px;font-size:14px}
+nav .add-person{width:42px;grid-column:3;grid-row:1}
+nav .search{width:100%;grid-column:2;grid-row:1;min-width:0}
+nav .search input,aside input,aside select,aside textarea{font-size:16px}
+nav .example{grid-column:1/-1}
+.search section{position:fixed;left:10px;right:10px;width:auto;top:106px;max-height:55dvh}
+header.expanded .files,nav.expanded{position:relative;display:flex;flex-wrap:wrap;z-index:5;background:var(--surface)}
+header.expanded{flex-wrap:wrap;position:relative;z-index:5}
+header.expanded .files{order:6;flex:1 0 100%;gap:6px}
+.files>*{flex:1 1 43%}
+nav.expanded>button:not(.add-person):not(.example){display:flex;flex:1 0 20%}
+nav.expanded>button.overview,nav.expanded>button.audit,nav.expanded>button:not([title]):not(.add-person):not(.example){flex-basis:42%;order:2}
+nav.expanded button[title]{min-width:44px}
+aside>.row:first-child strong{font-size:17px;overflow-wrap:anywhere}
+aside>.row:first-child button{flex:none}
+nav.expanded .pattern,nav.expanded .search,nav.expanded .add-person{display:none}
+header.expanded+.notice{display:flex;z-index:5}
+.linebar{display:flex;flex-wrap:nowrap;padding:4px 10px}
+.linebar .who{max-width:none;flex:1;min-width:0;font-size:14px}
+.linebar .clear-line{flex:none}
+aside{width:100%;max-width:none;max-height:100%;height:100%;border:0;padding:0 14px 20px}
+aside>.row:first-child{position:sticky;top:0;background:var(--surface);z-index:2;padding:6px 0}
+aside>strong:first-child{display:block;padding-top:12px}
+aside .actions{bottom:-20px}
+.zoom{left:50%;transform:translateX(-50%);bottom:max(12px,env(safe-area-inset-bottom))}
+.zoom button{min-width:46px}
+.quick button{min-height:36px}
+}
+
+@media(max-width:850px){
+nav .search input{padding:4px 6px}
+header .title{overflow-wrap:anywhere;white-space:normal;line-height:1.05;max-height:42px}
+header.expanded+.notice{position:relative}
+nav.expanded .example{display:none}
+.linebar .who{white-space:normal;max-height:46px;line-height:1.1;overflow-wrap:anywhere}
+.person{border-radius:5px;box-shadow:0 2px 6px #0001}
+header button,nav button,nav input,nav select,aside button,aside input,aside select,.files .btn{border-radius:7px}
+.quick{gap:2px;width:272px;margin-left:-26px}
+.quick button{padding:3px 4px;min-height:44px;font-size:13px;border-radius:4px}
+.zoom{border-radius:9px;overflow:hidden;box-shadow:0 3px 12px #0002}
+#app:has(aside) .linebar{display:none}
+#app:has(aside) nav:not(.expanded){display:none}
+}
+@media(max-width:850px) and (max-height:530px){
+#app:has(header.expanded){overflow:auto}
+#app:has(header.expanded) main{min-height:90px}
 }

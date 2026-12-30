@@ -11,7 +11,29 @@ public partial class Home
     int selected, other;
     Person? current => tree.People.Find(p => p.Id == selected);
     string status = "Загрузка…", error = "", query = "", kind = "Родитель";
-    bool ready, fit, canSave;
+    bool ready, fit, canSave, mobile, menu, sideways, nearby;
+    bool byMaiden, directory;
+    void CloseMenu(){menu=false; directory=false;}
+    bool Local => nearby && selected!=0 && target==0;
+    bool Locked => Compact || sideways;
+    string Pattern => Local ? "near" : Compact ? direction.ToString() : sideways ? "side" : "family";
+
+    void PatternChanged(ChangeEventArgs args)
+    {
+        var value=Value(args);
+        target=0; kin=([],""); folded.Clear();
+        nearby=value=="near";
+        sideways=value=="side";
+        direction=value=="Up"?Direction.Up:value=="Down"?Direction.Down:Direction.Both;
+        mode=value is "Up" or "Down" or "Both" ? LineView.Only : LineView.All;
+        if ((nearby || mode==LineView.Only) && selected==0 && tree.People.Count>0){
+            var degree=tree.Links.SelectMany(l=>new[]{l.A,l.B}).ToLookup(i=>i);
+            Select(tree.People.MaxBy(p=>degree[p.Id].Count())!.Id);
+            details=false;
+        }
+        RefreshLine(); fit=true;
+    }
+
     List<Tree> past = [], future = [];
     DotNetObjectReference<Home>? self;
     static string Value(ChangeEventArgs e) => e.Value?.ToString()?.Trim() ?? "";
@@ -36,6 +58,7 @@ public partial class Home
             }
             pos = tree.Arrange();
 
+            mobile=!await JS.InvokeAsync<bool>("view.wide");
             ready = fit = true;
             StateHasChanged();
         }
@@ -43,8 +66,13 @@ public partial class Home
         {
             fit = false;
             self ??= DotNetObjectReference.Create(this);
-            await JS.InvokeVoidAsync("view.init", self);
+            await JS.InvokeVoidAsync("view.init", self, selected);
         }
+    }
+    [JSInvokable]
+    public void ScreenChanged(bool small)
+    {
+        mobile=small; menu=false; details=!small; fit=true; StateHasChanged();
     }
     public void Dispose() => self?.Dispose();
     Person? draft;
@@ -60,7 +88,7 @@ public partial class Home
     Direction direction;
     bool details = true;
     bool ShowingLine => selected != 0 && target == 0 && mode != LineView.All;
-    bool Compact => ShowingLine && mode == LineView.Only;
+    bool Compact => Local || ShowingLine && mode == LineView.Only;
     HashSet<int> line = [];
     int ancestors, descendants;
     Dictionary<int, (int x, int y)>? compactPositions;
@@ -69,6 +97,12 @@ public partial class Home
     {
         compactPositions = null;
         line.Clear();
+        if (sideways)
+        {
+            compactPositions=tree.ArrangeLine(tree.People.Select(p=>p.Id).ToHashSet())
+                .ToDictionary(k=>k.Key,k=>(k.Value.y/168*300,(int)Math.Round(k.Value.x*0.68)));
+            return;
+        }
         if (selected == 0) return;
         var (up, down) = tree.DirectLine(selected);
         ancestors = up.Count;
@@ -76,16 +110,25 @@ public partial class Home
         line.Add(selected);
         if (direction != Direction.Down) line.UnionWith(up);
         if (direction != Direction.Up) line.UnionWith(down);
+        if(Local){
+            line.Clear(); line.Add(selected);
+            foreach(var l in tree.Links.Where(l=>l.A==selected || l.B==selected)){
+                line.Add(l.A); line.Add(l.B);
+            }
+            var parents=tree.Links.Where(l=>!l.Couple && l.B==selected).Select(l=>l.A).ToHashSet();
+            line.UnionWith(tree.Links.Where(l=>!l.Couple && parents.Contains(l.A)).Select(l=>l.B));
+        }
         if (Compact) compactPositions = tree.ArrangeLine(line);
     }
 
     void SetView(LineView view, Direction scope)
     {
-        bool wasCompact = Compact;
+
+        nearby=sideways=false;
         mode = view;
         direction = scope;
         RefreshLine();
-        fit = wasCompact || Compact;
+        fit = true;
     }
 
     void CloseDetails()
@@ -118,7 +161,13 @@ public partial class Home
     {
         bool first = selected == 0;
         fit |= Compact || (id != 0 && first);
-        if (id == 0 || first) details = true;
+        CloseMenu();
+        if(id==0){
+            nearby=false;
+            if(mode==LineView.Only) mode=LineView.All;
+        }
+        if (id == 0 || first) details = !mobile;
+        if (mobile && id!=0) { details=false; fit=true; }
         if (id == 0) direction = Direction.Both;
         audit = false;
         draft = null;
@@ -133,7 +182,7 @@ public partial class Home
     async Task Find(Person p)
     {
         folded.Clear(); Select(p.Id);
-        if (Compact) return;
+        if (Locked || mobile) { fit=true; return; }
         fit = false;
         await JS.InvokeVoidAsync("view.center", pos[p.Id].x, pos[p.Id].y);
     }
@@ -191,7 +240,7 @@ public partial class Home
     }
     Task UpdatePerson(Person next) => next.Id==selected ? Edit(_=>next) : Task.CompletedTask;
     void Begin(string role=""){
-        audit=false; relation=role; query="";
+        menu=false; audit=false; relation=role; query="";
         draft=new Person(0,""){Sex=role=="Отец"?"М":role=="Мать"?"Ж":""};
     }
     Task Add(bool link){
@@ -217,7 +266,7 @@ public partial class Home
     [JSInvokable]
     public async Task Move(int id, int x, int y)
     {
-        if (Compact) return;
+        if (Locked) return;
         await Change(t => { var p = t.People.First(p => p.Id == id); p.X = x; p.Y = y; });
         StateHasChanged();
     }

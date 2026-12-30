@@ -124,33 +124,91 @@ public partial class Tree
             if (!changed) break;
             if (i == People.Count) throw new InvalidDataException("Человек не может быть собственным предком.");
         }
-        foreach (var l in Links.Where(l => l.Couple))
+        return Layout(levels);
+    }
+
+    // Propagate relative generations in both directions. If a component has
+    // incompatible generation distances, keep its validated topological ranks.
+    Dictionary<int,(int x,int y)> Layout(Dictionary<int,int> ranks)
+    {
+        var edges = Links.SelectMany(l => new[] {
+            (from:l.A, to:l.B, delta:l.Couple ? 0 : 1),
+            (from:l.B, to:l.A, delta:l.Couple ? 0 : -1)
+        }).ToLookup(e => e.from);
+        var visited = new HashSet<int>();
+        foreach (var id in ranks.Keys.ToArray())
         {
-            int a = levels[l.A], b = levels[l.B];
-            if (a == b) continue;
-            var lower = a < b ? l.A : l.B;
-            if (!parents.Any(e => e.A == lower && levels[e.B] <= Math.Max(a, b)))
-                levels[lower] = Math.Max(a, b);
+            if (!visited.Add(id)) continue;
+            var component = new Dictionary<int,int> { [id]=0 };
+            var queue = new Queue<int>();
+            queue.Enqueue(id);
+            bool consistent = true;
+            while (queue.TryDequeue(out var a))
+                foreach (var e in edges[a])
+                {
+                    int level = component[a] + e.delta;
+                    if (visited.Add(e.to)) { component[e.to]=level; queue.Enqueue(e.to); }
+                    else if (component[e.to]!=level) consistent=false;
+                }
+            if (!consistent) continue;
+            int min = component.Values.Min();
+            foreach (var (member,rank) in component) ranks[member]=rank-min;
         }
-        var result = new Dictionary<int, (int, int)>();
-        foreach (var row in People.GroupBy(p => levels[p.Id]))
+
+        // Treat partners as one block. Sweep from children to parents and back,
+        // packing blocks around their relatives without overlapping neighbours.
+        var rows = new SortedDictionary<int,List<List<int>>>();
+        visited.Clear();
+        foreach (var p in People)
         {
-            var pending = row.ToList();
-            int x = -(pending.Count - 1) * 114;
-            while (pending.Count > 0)
-            {
-                var p = pending[0];
-                Place(p);
-                foreach (var l in Links.Where(l => l.Couple && (l.A == p.Id || l.B == p.Id)))
-                    if (pending.Find(q => q.Id == (l.A == p.Id ? l.B : l.A)) is { } partner) Place(partner);
-            }
-            void Place(Person p)
-            {
-                result[p.Id] = (p.X ?? x, p.Y ?? row.Key * 180);
-                pending.Remove(p);
-                x += 228;
-            }
+            if (!visited.Add(p.Id)) continue;
+            var block = new List<int>{p.Id};
+            for (int i=0;i<block.Count;i++)
+                foreach (var e in edges[block[i]])
+                    if (e.delta==0 && ranks[e.to]==ranks[p.Id] && visited.Add(e.to)) block.Add(e.to);
+            if (!rows.TryGetValue(ranks[p.Id],out var row)) rows[ranks[p.Id]]=row=[];
+            row.Add(block);
         }
-        return result;
+
+        var x = People.ToDictionary(p=>p.Id,p=>0);
+        const int pitch=228;
+        void Pack(List<List<int>> row,int direction)
+        {
+            double? Anchor(int id)
+            {
+                var points=edges[id].Where(e=>e.delta==direction).Select(e=>(double?)x[e.to]);
+                return points.Average();
+            }
+            var blocks=row.Select(ids=>{
+                if(ids.Count==2 && Anchor(ids[0])>Anchor(ids[1])) ids.Reverse();
+                var center=ids.Select(Anchor).Average() ?? ids.Average(i=>x[i]);
+                return (ids,center);
+            }).OrderBy(b=>b.center).ToList();
+            // Pool adjacent violations after subtracting the required spacing.
+            var pools=new List<(int first,double sum,int count)>();
+            int offset=0;
+            for(int i=0;i<blocks.Count;i++){
+                var (ids,center)=blocks[i];
+                var pool=(first:i,sum:center-offset-(ids.Count-1)*114,count:1);
+                offset+=ids.Count*pitch;
+                while(pools.Count>0 && pools[^1].sum/pools[^1].count>pool.sum/pool.count){
+                    var prev=pools[^1]; pools.RemoveAt(pools.Count-1);
+                    pool=(prev.first,prev.sum+pool.sum,prev.count+pool.count);
+                }
+                pools.Add(pool);
+            }
+            offset=0;
+            foreach(var pool in pools)
+                for(int i=pool.first;i<pool.first+pool.count;i++)
+                    foreach(var id in blocks[i].ids){
+                        x[id]=(int)Math.Round(pool.sum/pool.count)+offset;
+                        offset+=pitch;
+                    }
+        }
+        for(int pass=0;pass<4;pass++){
+            foreach(var row in rows.Values.Reverse()) Pack(row,1);
+            foreach(var row in rows.Values) Pack(row,-1);
+        }
+        return People.ToDictionary(p=>p.Id,p=>(p.X??x[p.Id],p.Y??ranks[p.Id]*168));
     }
 }

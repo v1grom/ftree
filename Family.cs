@@ -2,6 +2,24 @@ namespace Kindred;
 
 public partial record Person
 {
+    public string SortSurname(bool maiden)
+    {
+        if(maiden && MaidenName!="") return MaidenName;
+        if(Surname!="") return Surname;
+        if(MaidenName!="") return MaidenName;
+        return Given=="" && Middle=="" ? Name.Split(' ').Last() : "";
+    }
+
+    public string ListName(bool maiden)
+    {
+        var key=SortSurname(maiden);
+        if(key=="") return DisplayName();
+        var first=Given=="" && Middle=="" && Surname=="" && Name.EndsWith(key,StringComparison.Ordinal)
+            ? Name[..^key.Length].Trim() : (Given+" "+Middle).Trim();
+        var other=key==Surname ? MaidenName : Surname;
+        return (key+" "+first).Trim() + (other=="" || other==key ? "" : $" ({other})");
+    }
+
     public string Given { get; init; } = "";
     public string Surname { get; init; } = "";
     public string Middle { get; init; } = "";
@@ -21,6 +39,11 @@ public partial record Person
 
 public partial class Tree
 {
+    public IEnumerable<Person> BySurname(bool maiden) => People
+        .OrderBy(p=>p.SortSurname(maiden)=="")
+        .ThenBy(p=>p.SortSurname(maiden).Replace('Ё','Е').Replace('ё','е'),StringComparer.OrdinalIgnoreCase)
+        .ThenBy(p=>p.Name,StringComparer.OrdinalIgnoreCase).ThenBy(p=>p.Birth);
+
     public (HashSet<int> ancestors, HashSet<int> descendants) DirectLine(int origin)
     {
         var parents = Links.Where(l => !l.Couple).ToLookup(l => l.B, l => l.A);

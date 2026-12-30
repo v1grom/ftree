@@ -139,7 +139,18 @@ longGedcom.Append("0 TRLR\n");
 try { Gedcom.Read(longGedcom.ToString(), "Test"); throw new Exception("Accepted oversized GEDCOM lines"); }
 catch (InvalidDataException) { }
 Console.WriteLine("OK: GEDCOM limits");
+var uneven = new Tree {Version=1, People=Enumerable.Range(1,6).Select(i=>new Person(i,"Person "+i)).ToList(),
+    Links=[new(1,2),new(2,3),new(3,4,true),new(3,5),new(4,5),new(6,4)]};
+var layout=uneven.Arrange();
+if(layout[3].y!=layout[4].y || layout[6].y!=layout[2].y || Math.Abs(layout[3].x-layout[4].x)!=228 ||
+    layout[5].x!=(layout[3].x+layout[4].x)/2) throw new Exception("Uneven ancestry");
+var listing = new Tree {People=[new Person(1,"").Named("Анна","","Яровая") with {MaidenName="Абрамова"},
+    new Person(2,"").Named("Борис","","Котов")]};
+if(listing.BySurname(false).First().Id!=2 || listing.BySurname(true).First().Id!=1)
+    throw new Exception("Surname order");
 foreach(var source in new[]{demo,fixture}.Concat(args.Select(path=>Gedcom.Read(File.ReadAllText(path),"Test")))){
+    var points=source.Arrange();
+    Console.WriteLine($"Layout: {points.Values.Distinct().Count()} distinct, {source.Links.Count(l=>l.Couple ? points[l.A].y!=points[l.B].y : points[l.B].y-points[l.A].y!=168)} generation gaps, width {points.Values.Max(a=>a.x)-points.Values.Min(a=>a.x)}");
     var exported=Gedcom.Write(source);
     var copy=Gedcom.Read(exported,"Test");
     Console.WriteLine($"GEDCOM: {copy.People.Count} people, {copy.Links.Count} links, {copy.Links.Count(l=>l.Marriage!=null)} marriages");

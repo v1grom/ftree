@@ -13,11 +13,12 @@
             <input aria-label="Поиск событий" placeholder="Человек, событие, место" @bind="query" @bind:event="oninput" />
             <select aria-label="Участник" @bind="who">
                 <option value="0">Вся семья</option>
-                @foreach(var p in Model.People.OrderBy(p=>p.Name)){
-                    <option value="@p.Id">@p.DisplayName() @p.Birth</option>
+                @foreach(var p in Model.BySurname(ByMaiden)){
+                    <option value="@p.Id">@p.ListName(ByMaiden) @p.Birth</option>
                 }
             </select>
             @if(subset!=null){<button @onclick="()=>subset=null">Все годы ×</button>}
+            <label class="sorting"><input type="checkbox" checked="@ByMaiden" @onchange="()=>ByMaidenChanged.InvokeAsync(!ByMaiden)" /> По девичьей фамилии</label>
             <span>@filtered.Count событий</span>
         </div>
     }
@@ -125,6 +126,8 @@
 </section>
 
 @code {
+    [Parameter] public bool ByMaiden {get;set;}
+    [Parameter] public EventCallback<bool> ByMaidenChanged {get;set;}
     [Parameter] public Tree Model {get;set;}=default!;
     [Parameter] public EventCallback<Person> Open {get;set;}
     [Parameter] public EventCallback Close {get;set;}
