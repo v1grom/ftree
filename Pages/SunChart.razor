@@ -1,0 +1,189 @@
+@using Kindred
+
+@{
+    var model = Charts.Sun(Tree, Root, collapsed: collapsed);
+    var people = Tree.People.ToDictionary(p => p.Id);
+    people.TryGetValue(model.RootId, out var root);
+    var routeNodes = KinPath.Count > 0 ? KinPath.ToHashSet() : null;
+    bool canCollapse = Selected != 0 && Selected != Root && Tree.Links.Any(l => !l.Couple && l.A == Selected);
+    bool selectedCollapsed = collapsed.Contains(Selected);
+    var rootTip = root is null ? "" : Charts.Tip(root, "родоначальник");
+    bool hasDescendants = model.HasDescendants;
+    int maxDepth = model.Nodes.Count == 0 ? 0 : model.Nodes.Max(n => n.Depth);
+    double outer = R0 + Math.Max(1, maxDepth) * W;
+    double side = hasDescendants ? 2 * (outer + 12) : 420;
+    double cx = side / 2, cy = side / 2;
+    var topChildren = model.Nodes.Where(n => n.Depth == 1).OrderBy(n => n.Branch).ToList();
+    var rootGiven = root is null ? null : Charts.TryFit(Charts.Given(root), R0 * 1.62, 17, 600, 10.5);
+    var rootSurname = root is null || root.Surname == "" ? null : Charts.TryFit(root.Surname, R0 * 1.62, 12.5, 400, 8.5);
+    int? rootYear = root is null ? null : Charts.Year(root.Birth);
+    int? rootDeath = root is null ? null : Charts.Year(root.Death);
+    string? rootYears = rootYear is int ry ? (rootDeath is int rd ? $"{ry}–{rd}" : $"{ry}") : null;
+    var selectedNode = model.Nodes.FirstOrDefault(n => n.Id == Selected);
+    int largestPercent = model.Descendants > 0 ? (int)Math.Round(model.LargestBranchCount * 100.0 / model.Descendants) : 0;
+    var largestPerson = people.GetValueOrDefault(model.LargestBranchId);
+}
+
+<div class="chart-panel sun-panel @(fit ? "fitted" : "")">
+@if (root is null)
+{
+    <p class="chart-empty">В дереве пока нет людей.</p>
+}
+else
+{
+    <div class="chart-actions">
+        @if (canCollapse)
+        {
+            <button class="chart-collapse" @onclick="()=>ToggleCollapse(Selected)">@(selectedCollapsed ? "Развернуть ветвь" : "Свернуть ветвь")</button>
+        }
+        <button class="chart-fit" @onclick="()=>fit=!fit">@(fit ? "Крупнее" : "Вписать")</button>
+    </div>
+    <div class="chart-scroll">
+        <svg class="chart-svg sun-svg" viewBox="0 0 @Svg.N(side) @Svg.N(side)" style="@($"aspect-ratio:{Svg.N(side)}/{Svg.N(side)}")" role="img" aria-label="Солнце потомков: @root.Name">
+            @if (hasDescendants)
+            {
+                @foreach (var node in model.Nodes.OrderBy(n => n.Depth).ThenBy(n => n.Start))
+                {
+                    var p = people[node.Id];
+                    var label = Label(node, p, cx, cy);
+                    double amount = node.Id == Selected ? 0.46 : node.Depth switch { 1 => 0.26, 2 => 0.21, 3 => 0.17, 4 => 0.14, _ => 0.12 };
+                    var fill = Charts.Tint(Charts.SunColor(node.Branch), amount);
+                    bool dimmed = Slice is not null && !Slice.Contains(node.Id);
+                    bool hyp = p.Confidence == "Гипотеза";
+                    bool route = routeNodes?.Contains(node.Id) == true;
+                    var tip = Charts.Tip(p, collapsed.Contains(node.Id) ? "ветвь свёрнута" : $"потомков в ветви: {node.Weight - 1}");
+                    <g class="sun-node @(dimmed ? "dim" : "") @(hyp ? "hyp" : "") @(route ? "route" : "")"
+                       data-id="@node.Id" data-selected="@(Selected == node.Id ? "true" : "false")" data-tip="@tip"
+                       @onclick="() => OnSelect.InvokeAsync(node.Id)" @onkeydown="e => Activate(e, node.Id)" tabindex="0" role="button" aria-label="@Charts.Tooltip(p)">
+                        <path class="sun-arc" d="@Sector(node, cx, cy)" style="fill:@fill" />
+                        @if (label is { } l)
+                        {
+                            @((MarkupString)Svg.Text("sun-label", l.X, l.Y, l.Text,
+                                $"text-anchor=\"middle\" dominant-baseline=\"central\" transform=\"rotate({Svg.N(l.Rotation)} {Svg.N(l.X)} {Svg.N(l.Y)})\" font-size=\"{Svg.N(l.Size)}\" font-weight=\"{l.Weight}\""))
+                        }
+                    </g>
+                }
+                @if (selectedNode is not null)
+                {
+                    <path class="sun-sel" d="@Sector(selectedNode, cx, cy)" />
+                }
+            }
+            <g class="sun-node sun-root @(Slice is not null && !Slice.Contains(root.Id) ? "dim" : "") @(root.Confidence == "Гипотеза" ? "hyp" : "") @(routeNodes?.Contains(root.Id) == true ? "route" : "")"
+               data-id="@root.Id" data-selected="@(Selected == root.Id ? "true" : "false")" data-tip="@rootTip"
+               @onclick="() => OnSelect.InvokeAsync(root.Id)" @onkeydown="e => Activate(e, root.Id)" tabindex="0" role="button" aria-label="@Charts.Tooltip(root)">
+                <circle class="chart-center-bg center-ring @(Selected == root.Id ? "sel" : "")" cx="@Svg.N(cx)" cy="@Svg.N(cy)" r="@Svg.N(R0)" />
+                @if (rootGiven is { } gf)
+                {
+                    @((MarkupString)Svg.Text("chart-center-fg sun-center-text", cx, cy + (rootSurname is null ? -2 : -8), gf.Text, $"text-anchor=\"middle\" font-size=\"{Svg.N(gf.Size)}\""))
+                }
+                @if (rootSurname is { } sf)
+                {
+                    @((MarkupString)Svg.Text("chart-center-sub sun-center-surname", cx, cy + 9, sf.Text, $"text-anchor=\"middle\" font-size=\"{Svg.N(sf.Size)}\""))
+                }
+                @if (rootYears is not null)
+                {
+                    @((MarkupString)Svg.Text("chart-center-sub sun-center-years", cx, cy + 26, rootYears, "text-anchor=\"middle\" font-size=\"10.5\""))
+                }
+            </g>
+        </svg>
+    </div>
+    <span class="scroll-hint" aria-hidden="true">← прокрутите →</span>
+    @if (!hasDescendants)
+    {
+        <p class="chart-hint">У <b>@Charts.ShortName(root)</b> в данных не указаны потомки. Выберите другого родоначальника в списке «Родоначальник».</p>
+    }
+    else
+    {
+        <div class="chart-legend">
+            @foreach (var child in topChildren.Take(10))
+            {
+                var childPerson = people[child.Id];
+                <span class="legend-item">
+                    <i class="sw" style="background:@Charts.Tint(Charts.SunColor(child.Branch), 0.7)"></i>@Charts.ShortName(childPerson)
+                    <span class="muted">· @(child.Weight - 1 > 0 ? $"{child.Weight - 1} потомков" : "без потомков")</span>
+                </span>
+            }
+            @if (topChildren.Count > 10)
+            {
+                <span class="legend-item muted">ещё @(topChildren.Count - 10) ветвей</span>
+            }
+        </div>
+        <p class="chart-hint">
+            @(collapsed.Count > 0 ? "Показано потомков:" : "Потомков:") <b>@model.Descendants</b>, поколений: <b>@model.Generations</b>, прямых детей: <b>@model.DirectChildren</b>.
+            @if (largestPerson is not null && model.LargestBranchCount > 0)
+            {
+                <span> Крупнейшая ветвь — <b>@Charts.ShortName(largestPerson)</b>: @model.LargestBranchCount из @model.Descendants (@largestPercent%).</span>
+            }
+            @if (model.LeafChildren > 0)
+            {
+                <span> У @model.LeafChildren из @model.DirectChildren прямых детей @(collapsed.Count > 0 ? "потомки не показаны или не указаны." : "потомки не указаны.")</span>
+            }
+            @if (model.Truncated > 0)
+            {
+                <span> Показаны 5 поколений; ещё @model.Truncated потомков глубже не отображены.</span>
+            }
+            @if (collapsed.Count > 0)
+            {
+                <span> Часть ветвей свёрнута.</span>
+            }
+        </p>
+    }
+}
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Tree Tree { get; set; } = default!;
+    [Parameter] public int Root { get; set; }
+    [Parameter] public int Selected { get; set; }
+    [Parameter] public EventCallback<int> OnSelect { get; set; }
+    [Parameter] public IReadOnlySet<int>? Slice { get; set; }
+    [Parameter] public IReadOnlyList<int> KinPath { get; set; } = [];
+
+    readonly HashSet<int> collapsed = [];
+    int? lastRoot;
+    bool fit;
+
+    protected override void OnParametersSet()
+    {
+        if (lastRoot != Root)
+        {
+            lastRoot = Root;
+            collapsed.Clear();
+        }
+    }
+
+    void ToggleCollapse(int id)
+    {
+        if (!collapsed.Add(id)) collapsed.Remove(id);
+    }
+
+    const double R0 = 82, W = 64;
+
+    static double RadiusIn(int depth) => R0 + (depth - 1) * W;
+
+    async Task Activate(KeyboardEventArgs e, int id)
+    {
+        if (e.Key is "Enter" or " ") await OnSelect.InvokeAsync(id);
+    }
+
+    static string Sector(SunNode node, double cx, double cy) => Svg.Sector(cx, cy, RadiusIn(node.Depth), RadiusIn(node.Depth) + W, node.Start, node.End);
+
+    static (string Text, double Size, int Weight, double Rotation, double X, double Y)? Label(SunNode node, Person p, double cx, double cy)
+    {
+        double rIn = RadiusIn(node.Depth), rOut = rIn + W, rMid = (rIn + rOut) / 2, mid = (node.Start + node.End) / 2;
+        var (tx, ty) = Svg.Point(cx, cy, rMid, mid);
+        double fs = node.Depth == 1 ? 13 : 12;
+        double available = rMid * ((node.End - node.Start) * Math.PI / 180) - 10;
+        if (available <= 13) return null;
+        var shortName = Charts.ShortName(p);
+        var given = Charts.Given(p);
+        var fit = Charts.Pick(available, (shortName, fs, 600), (given, fs, 600), (given, fs - 1.5, 600));
+        if (fit is null) fit = Charts.TryFit(given, available, 10.5, 600, 9);
+        if (fit is null) return null;
+        double rotation = mid + 90;
+        while (rotation > 180) rotation -= 360;
+        if (rotation > 90) rotation -= 180;
+        if (rotation < -90) rotation += 180;
+        return (fit.Value.Text, fit.Value.Size, fit.Value.Weight, rotation, tx, ty);
+    }
+}

@@ -2,13 +2,13 @@
 @inject NavigationManager Navigation
 <section class="explore" aria-label="Обзор семьи">
     <div class="row switches">
-        @foreach(var name in new[]{"Хронология","Карта","Статистика"}){
+        @foreach(var name in new[]{"Хронология","Карта","Статистика","Пробелы"}){
             <button class="@(Mode==name?"primary":"")" @onclick="()=>Mode=name">@name</button>
         }
         <span class="space"></span>
         <button @onclick="()=>Close.InvokeAsync()">К дереву ×</button>
     </div>
-    @if(Mode!="Статистика"){
+    @if(Mode is "Хронология" or "Карта"){
         <div class="row filters">
             <input aria-label="Поиск событий" placeholder="Человек, событие, место" @bind="query" @bind:event="oninput" />
             <select aria-label="Участник" @bind="who">
@@ -18,6 +18,11 @@
                 }
             </select>
             @if(subset!=null){<button @onclick="()=>subset=null">Все годы ×</button>}
+            <select aria-label="Срез в обзоре" @bind="slice">
+                @foreach(var option in Charts.SliceOptions){
+                    <option value="@option.Key">@option.Label</option>
+                }
+            </select>
             <label class="sorting"><input type="checkbox" checked="@ByMaiden" @onchange="()=>ByMaidenChanged.InvokeAsync(!ByMaiden)" /> По девичьей фамилии</label>
             <span>@filtered.Count событий</span>
         </div>
@@ -86,15 +91,58 @@
                 @if(places.Count==0){<p>Нет событий с указанным местом.</p>}
             </div>
         </div>
+    }else if(Mode=="Пробелы"){
+        var gaps=Charts.Quality(Model);
+        var noYear=gaps.FirstOrDefault(g=>g.Key=="noyear");
+        var noStatus=gaps.FirstOrDefault(g=>g.Key=="nostatus");
+        var hypotheses=gaps.FirstOrDefault(g=>g.Key=="hypothesis");
+        <div class="metrics">
+            <div>Людей<b>@Model.People.Count</b></div>
+            <div>Без года рождения<b>@(noYear?.People.Count ?? 0)</b></div>
+            <div>Без статуса<b>@(noStatus?.People.Count ?? 0)</b></div>
+            <div>С гипотезой<b>@(hypotheses?.People.Count ?? 0)</b></div>
+        </div>
+        @if(!gaps.Any(g=>g.People.Count>0)){
+            <p>Пробелов не найдено — все карточки заполнены.</p>
+        }
+        <div class="reports gaps">
+            @foreach(var gap in gaps.Where(g=>g.People.Count>0)){
+                <section>
+                    <h3>@gap.Title · @gap.People.Count</h3>
+                    <p>@gap.Hint</p>
+                    @foreach(var id in gap.People){
+                        var person=Model.People.FirstOrDefault(x=>x.Id==id);
+                        if(person is null) continue;
+                        <button class="listing" @onclick="()=>Open.InvokeAsync(person)">
+                            <span>@person.ListName(ByMaiden)</span>
+                            <span class="space"></span>
+                            <span>@LifeDate.Parse(person.Birth).Format(true)</span>
+                        </button>
+                    }
+                </section>
+            }
+        </div>
     }else{
-        var people=Model.People;
+        var statSlice=Charts.Slice(Model,slice,who!=0?who:Model.HomeId??0);
+        var people=statSlice is null ? Model.People : Model.People.Where(p=>statSlice.Contains(p.Id)).ToList();
+        var scopedEntries=statSlice is null ? entries : entries.Where(e=>statSlice.Contains(e.Owner.Id)).ToList();
         var ages=people.Where(p=>p.Lifetime()!=null).OrderByDescending(p=>p.Lifetime()).ToList();
         var years=people.Select(p=>new Entry(p,new Milestone("Рождение",p.Birth,p.Place))).Where(e=>e.When.Mode is not (Precision.Before or Precision.After) && e.Year!=null).GroupBy(e=>e.Year!.Value/10*10).OrderBy(g=>g.Key).ToList();
+        <div class="row filters">
+            <label class="view-control">Срез
+                <select aria-label="Срез в статистике" @bind="slice">
+                    @foreach(var option in Charts.SliceOptions){
+                        <option value="@option.Key">@option.Label</option>
+                    }
+                </select>
+            </label>
+            <span>@people.Count из @Model.People.Count человек</span>
+        </div>
         <div class="metrics">
             <div>Людей<b>@people.Count</b></div>
             <div>Поколений<b>@Model.Generations()</b></div>
             <div>Пар<b>@Model.Links.Count(l=>l.Couple)</b></div>
-            <div>Событий<b>@entries.Count</b></div>
+            <div>Событий<b>@scopedEntries.Count</b></div>
         </div>
         <div class="reports">
             <section>
@@ -131,15 +179,21 @@
     [Parameter] public Tree Model {get;set;}=default!;
     [Parameter] public EventCallback<Person> Open {get;set;}
     [Parameter] public EventCallback Close {get;set;}
-    string Mode="Хронология", query="";
+    string Mode="Хронология", query="", slice="all";
     int who,zoom=8;
     bool loadError,world;
     (double x,double y)? chosen;
     Dictionary<string,double[]> cities=new(StringComparer.OrdinalIgnoreCase);
     List<Entry> entries=[];
     List<Entry>? subset;
-    List<Entry> filtered => (subset??entries).Where(e=>(who==0 || e.Owner.Id==who) &&
-        $"{e.Owner.DisplayName()} {e.Event.Title} {e.Event.Place} {e.Event.Date}".Contains(query.Trim(),StringComparison.OrdinalIgnoreCase)).ToList();
+    HashSet<int>? SliceIds => Charts.Slice(Model,slice,who!=0?who:Model.HomeId??0);
+    List<Entry> filtered {
+        get {
+            var ids=SliceIds;
+            return (subset??entries).Where(e=>(ids is null || ids.Contains(e.Owner.Id)) && (who==0 || e.Owner.Id==who) &&
+                $"{e.Owner.DisplayName()} {e.Event.Title} {e.Event.Place} {e.Event.Date}".Contains(query.Trim(),StringComparison.OrdinalIgnoreCase)).ToList();
+        }
+    }
     void Focus((double x,double y) pt){chosen=pt;world=false;zoom=32;}
     void Show(List<Entry> events){subset=events;Mode="Хронология";query="";who=0;}
     protected override async Task OnInitializedAsync(){

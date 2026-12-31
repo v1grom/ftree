@@ -1,0 +1,154 @@
+@using Kindred
+
+@{
+    var model = Charts.Radial(Tree, Center, Depth == 0 ? null : Depth);
+    var people = Tree.People.ToDictionary(p => p.Id);
+    var center = people.GetValueOrDefault(model.CenterId);
+    var selection = Charts.Select(model, model.CenterId, Selected);
+    var nodesById = model.Nodes.ToDictionary(n => n.Id);
+    var orderedNodes = model.Nodes.OrderByDescending(n => n.Depth).ThenBy(n => n.Id).ToList();
+    var centerLabel = center is null ? null : Charts.TryFit(Charts.Given(center), 28 * 1.75, 12, 600, 8.5);
+    var routeNodes = KinPath.Count > 0 ? KinPath.ToHashSet() : null;
+    var routeEdges = new HashSet<string>();
+    for (int i = 0; i + 1 < KinPath.Count; i++) routeEdges.Add(Charts.LinkKey(KinPath[i], KinPath[i + 1]));
+    var centerTip = center is null ? "" : Charts.Tip(center, "центр круга");
+}
+
+<div class="chart-panel radial-panel @(fit ? "fitted" : "")">
+@if (center is null)
+{
+    <p class="chart-empty">В дереве пока нет людей.</p>
+}
+else
+{
+    <div class="chart-actions">
+        <button class="chart-fit" @onclick="()=>fit=!fit">@(fit ? "Крупнее" : "Вписать")</button>
+    </div>
+    <div class="chart-scroll">
+        <svg class="chart-svg radial-svg" viewBox="0 0 @Svg.N(model.Width) @Svg.N(model.Height)" style="@($"aspect-ratio:{Svg.N(model.Width)}/{Svg.N(model.Height)}")" role="img" aria-label="Круг родства: @center.Name">
+            @for (int depth = 1; depth <= model.MaxDepth; depth++)
+            {
+                <circle class="rad-ring" cx="@Svg.N(model.Cx)" cy="@Svg.N(model.Cy)" r="@Svg.N(depth * model.Step)" />
+            }
+            @for (int depth = 1; depth <= model.MaxDepth; depth++)
+            {
+                var (lx, ly) = Svg.Point(model.Cx, model.Cy, depth * model.Step + 4, 225);
+                @((MarkupString)Svg.Text("rad-ring-label", lx, ly, depth.ToString(), "text-anchor=\"end\""))
+            }
+            @foreach (var edge in model.Edges)
+            {
+                var a = nodesById[edge.A];
+                var b = nodesById[edge.B];
+                <line class="@EdgeClass(edge, selection.Path, routeEdges)" x1="@Svg.N(a.X)" y1="@Svg.N(a.Y)" x2="@Svg.N(b.X)" y2="@Svg.N(b.Y)" />
+            }
+            @foreach (var node in orderedNodes)
+            {
+                var p = people[node.Id];
+                bool isRoot = node.Depth == 0;
+                bool isSelected = node.Id == Selected;
+                bool showLabel = !isRoot && (!model.All || isSelected);
+                var (lx, ly, anchor) = LabelPosition(node, model);
+                var dotClass = isRoot
+                    ? $"rad-focus{(isSelected ? " sel" : "")}"
+                    : $"rad-dot {Charts.SexClass(p)}{(p.Status == "Умер" ? " dead" : "")}{(isSelected ? " sel" : "")}";
+                bool dimmed = Slice is not null && !Slice.Contains(node.Id);
+                bool hyp = p.Confidence == "Гипотеза";
+                bool route = routeNodes?.Contains(node.Id) == true;
+                var tip = isRoot ? centerTip : Charts.Tip(p, $"шагов от центра: {node.Depth}");
+                <g class="rad-node @(dimmed ? "dim" : "") @(hyp ? "hyp" : "") @(route ? "route" : "")"
+                   data-id="@node.Id" data-selected="@(isSelected ? "true" : "false")" data-tip="@tip"
+                   @onclick="() => OnSelect.InvokeAsync(node.Id)" @onkeydown="e => Activate(e, node.Id)" tabindex="0" role="button" aria-label="@Charts.Tooltip(p)">
+                    @if (showLabel)
+                    {
+                        string labelClass = "rad-label" + (node.Depth >= 3 ? " sub" : "") + (p.Status == "Умер" ? " dead" : "") + (isSelected ? " sel" : "");
+                        @((MarkupString)Svg.Text(labelClass, lx, ly, Charts.LabelShort(p), $"text-anchor=\"{anchor}\""))
+                    }
+                    <circle class="@dotClass" cx="@Svg.N(node.X)" cy="@Svg.N(node.Y)" r="@Svg.N(node.Radius)" />
+                    @if (isRoot && centerLabel is { } fit)
+                    {
+                        @((MarkupString)Svg.Text("rad-center-label", node.X, node.Y, fit.Text,
+                            $"text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"{Svg.N(fit.Size)}\" font-weight=\"{fit.Weight}\""))
+                    }
+                </g>
+            }
+        </svg>
+    </div>
+    <span class="scroll-hint" aria-hidden="true">← прокрутите →</span>
+    <div class="chart-legend">
+        <span class="legend-item"><i class="sw round sex-f"></i>женщина</span>
+        <span class="legend-item"><i class="sw round sex-m"></i>мужчина</span>
+        <span class="legend-item"><i class="sw round sex-u"></i>пол не указан</span>
+        <span class="legend-item"><i class="sw round sex-m faded-dot"></i>отмечен как умерший</span>
+        <span class="legend-item"><i class="sw-line"></i>родственная связь</span>
+        <span class="legend-item"><i class="sw-line couple"></i>партнёры</span>
+        <span class="legend-item"><i class="sw-line path"></i>путь от центра к выбранному</span>
+        <span class="legend-item muted">Кольцо N — кратчайшее число связей от центра.</span>
+    </div>
+    <p class="chart-hint">
+        Показано <b>@model.Shown</b> из <b>@model.ComponentSize</b> человек в этой семье, колец: <b>@model.MaxDepth</b>.
+        @if (!model.All && model.Hidden > 0)
+        {
+            <span> Переключите «Все связи», чтобы увидеть всю связанную семью.</span>
+        }
+        @if (model.All)
+        {
+            <span> Наведите курсор на круг — появится имя, даты и число шагов от центра.</span>
+        }
+        @if (model.OtherPeople > 0)
+        {
+            <span> Ещё @model.OtherPeople чел. в @model.OtherComponents несвязанных группах не входят в эту семью.</span>
+        }
+        @if (selection.Outside)
+        {
+            <span> Выбранный человек находится за пределами выбранного радиуса.</span>
+        }
+        @if (selection.Unreachable)
+        {
+            <span> Выбранный человек не связан с центром.</span>
+        }
+    </p>
+}
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Tree Tree { get; set; } = default!;
+    [Parameter] public int Center { get; set; }
+    [Parameter] public int Depth { get; set; } = 4;
+    [Parameter] public int Selected { get; set; }
+    [Parameter] public EventCallback<int> OnSelect { get; set; }
+    [Parameter] public IReadOnlySet<int>? Slice { get; set; }
+    [Parameter] public IReadOnlyList<int> KinPath { get; set; } = [];
+    bool fit;
+
+    async Task Activate(KeyboardEventArgs e, int id)
+    {
+        if (e.Key is "Enter" or " ") await OnSelect.InvokeAsync(id);
+    }
+
+    static string EdgeClass(RadialEdge edge, IReadOnlySet<string> selectedPath, IReadOnlySet<string> routeEdges)
+    {
+        var key = Charts.LinkKey(edge.A, edge.B);
+        if (routeEdges.Contains(key)) return "rad-edge route";
+        if (selectedPath.Contains(key)) return "rad-edge path";
+        return edge.Kind switch
+        {
+            RadialEdgeKind.Couple => "rad-edge couple",
+            RadialEdgeKind.Extra => "rad-edge extra",
+            _ => "rad-edge"
+        };
+    }
+
+    static (double X, double Y, string Anchor) LabelPosition(RadialNode node, RadialModel model)
+    {
+        double dx = Math.Cos(node.Angle), dy = Math.Sin(node.Angle);
+        double distance = node.Depth * model.Step;
+        double radius = distance + node.Radius + 7;
+        if (Math.Abs(dx) <= 0.25)
+        {
+            double x = model.Cx + dx * radius;
+            double y = model.Cy + dy * (distance + node.Radius) + (dy < 0 ? -7 : 14);
+            return (x, y, "middle");
+        }
+        return (model.Cx + dx * radius, model.Cy + dy * radius + 4, dx > 0 ? "start" : "end");
+    }
+}

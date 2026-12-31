@@ -1,3 +1,4 @@
+using System.Globalization;
 using Kindred;
 
 Tree tree = new() { Version = 1 };
@@ -159,3 +160,172 @@ foreach(var source in new[]{demo,fixture}.Concat(args.Select(path=>Gedcom.Read(F
             pair.First.Birth==pair.Second.Birth && pair.First.Death==pair.Second.Death && pair.First.Events.SequenceEqual(pair.Second.Events)))
         throw new Exception("GEDCOM roundtrip");
 }
+var rooted = Tree.Example();
+var approximate = LifeDate.Parse("около 2021-05-27");
+if (approximate.Format(true) != "≈2021" || approximate.Format() != "около 2021-05-27")
+    throw new Exception("Approximate date label");
+rooted.HomeId = 9;
+if (Tree.Read(rooted.Json()).HomeId != 9) throw new Exception("Home roundtrip");
+rooted.HomeId = 100;
+if (Tree.Read(rooted.Json()).HomeId != null) throw new Exception("Missing home");
+
+var chartTree = Tree.Example();
+var fan = Charts.Fan(chartTree, 5);
+if (!fan.HasAncestors || fan.FilledGenerations != 1 || fan.PeopleCount != 3 || fan.Cells.Count(c => c.Id != null && c.Generation == 1) != 2)
+    throw new Exception("Fan parents");
+var fanRoot = Charts.Fan(chartTree, 1);
+if (fanRoot.HasAncestors || fanRoot.PeopleCount != 1 || fanRoot.FilledGenerations != 0)
+    throw new Exception("Fan without parents");
+var three = Tree.Example();
+three.People.Add(new Person(10, "Третий родитель"));
+three.Links.Add(new Link(10, 5));
+var fanThree = Charts.Fan(three, 5);
+if (fanThree.PeopleCount != 4 || fanThree.MultiParentId != 5 || fanThree.MultiParentCount != 3 || fanThree.Cells.Count(c => c.Id != null && c.Generation == 1) != 3)
+    throw new Exception("Fan with three parents");
+var deepFan = new Tree();
+for (int i = 1; i <= 7; i++) deepFan.People.Add(new Person(i, "Предок " + i));
+for (int i = 1; i <= 6; i++) deepFan.Links.Add(new Link(i + 1, i));
+var fanDeep = Charts.Fan(deepFan, 1);
+if (!fanDeep.DeeperExists || fanDeep.PeopleCount != 6 || fanDeep.FilledGenerations != 5)
+    throw new Exception("Fan depth limit");
+
+var radial = Charts.Radial(chartTree, 5);
+if (radial.ComponentSize != 9 || radial.Shown != 9 || radial.MaxDepth != 2 || radial.OtherPeople != 0 ||
+    radial.Edges.Count(e => e.Kind == RadialEdgeKind.Extra) != 3)
+    throw new Exception("Radial all");
+var radialNear = Charts.Radial(chartTree, 5, 1);
+if (radialNear.Shown != 7 || radialNear.Hidden != 2 || radialNear.MaxDepth != 1 || radialNear.Nodes.Any(n => n.Depth > 1))
+    throw new Exception("Radial radius");
+var radialPath = Charts.Select(radial, 5, 3);
+if (radialPath.Path.Count != 2 || !radialPath.Path.Contains(Charts.LinkKey(3, 6)) || !radialPath.Path.Contains(Charts.LinkKey(5, 6)))
+    throw new Exception("Radial path");
+var radialOutside = Charts.Select(radialNear, 5, 3);
+if (!radialOutside.Outside || radialOutside.Unreachable || radialOutside.Path.Count != 0)
+    throw new Exception("Radial outside radius");
+var disconnected = Tree.Example();
+disconnected.People.Add(new Person(10, "Один"));
+var radialDisconnected = Charts.Radial(disconnected, 5);
+if (radialDisconnected.ComponentSize != 9 || radialDisconnected.OtherPeople != 1 || radialDisconnected.OtherComponents != 1)
+    throw new Exception("Radial components");
+var radialUnreachable = Charts.Select(radial, 5, 10);
+if (!radialUnreachable.Unreachable || radialUnreachable.Outside)
+    throw new Exception("Radial unreachable");
+var counts = Charts.DescendantCounts(chartTree);
+if (counts[1] != 4 || counts[5] != 3 || counts[7] != 0 || counts[6] != 3)
+    throw new Exception("Descendant counts");
+
+var sun = Charts.Sun(chartTree, 1);
+if (!sun.HasDescendants || sun.Descendants != 4 || sun.Generations != 2 || sun.DirectChildren != 1 ||
+    sun.LeafChildren != 0 || sun.LargestBranchId != 5 || sun.LargestBranchCount != 3 || sun.Nodes.Count != 4)
+    throw new Exception("Sun tree");
+if (Charts.Sun(chartTree, 7).HasDescendants) throw new Exception("Sun leaf");
+var deepSun = new Tree();
+for (int i = 1; i <= 7; i++) deepSun.People.Add(new Person(i, "Потомок " + i));
+for (int i = 1; i <= 6; i++) deepSun.Links.Add(new Link(i, i + 1));
+var sunCut = Charts.Sun(deepSun, 1);
+if (sunCut.Descendants != 6 || sunCut.Generations != 5 || sunCut.Nodes.Count != 5 || sunCut.Truncated != 1)
+    throw new Exception("Sun depth limit");
+
+var timeline = Charts.Timeline(chartTree, 2026);
+if (timeline.Rows.Count != 9 || timeline.Undated != 0 || timeline.WithBothDates != 4 ||
+    timeline.AverageAge is not double avg || Math.Abs(avg - 78.75) > 0.001 || timeline.AverageAgeCount != 4 ||
+    timeline.MinYear != 1930 || timeline.MaxYear != 2030 || timeline.NowYear != 2026 ||
+    timeline.LongestAge != 83 || timeline.LongestId != 4 ||
+    timeline.Rows[0].Id != 1 || timeline.Rows[^1].Id != 9)
+    throw new Exception("Timeline");
+if (Charts.Year("17 октября") != null || Charts.Year("июль 2005") != 2005 || Charts.Year("около осени 1963") != 1963 ||
+    Charts.Year("1962–1963") != 1962 || Charts.Year("") != null)
+    throw new Exception("Year parsing");
+var undated = Tree.Example();
+undated.People.Add(new Person(10, "Без года", "летом", ""));
+var timelineUndated = Charts.Timeline(undated, 2026);
+if (timelineUndated.Rows.Count != 9 || timelineUndated.Undated != 1 || timelineUndated.TotalPeople != 10)
+    throw new Exception("Timeline undated");
+if (Charts.Tint("#C2185B", 0.16) != "#F5DAE5") throw new Exception("Tint " + Charts.Tint("#C2185B", 0.16));
+var fitSample = Charts.TryFit("Очень длинное имя", 40, 12, 600, 8);
+if (fitSample is null || !fitSample.Value.Text.EndsWith('…') || fitSample.Value.Text.Length >= "Очень длинное имя".Length)
+    throw new Exception("Label fit");
+var savedCulture = CultureInfo.CurrentCulture;
+try
+{
+    CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ru-RU");
+    if (Svg.N(1.5) != "1.5" || Svg.Sector(0, 0, 10, 20, 180, 270).Contains(','))
+        throw new Exception("Invariant SVG numbers");
+}
+finally { CultureInfo.CurrentCulture = savedCulture; }
+Console.WriteLine("OK: fan, radial, sun, timeline charts");
+
+var emptyTree = new Tree();
+var emptyFan = Charts.Fan(emptyTree, 0);
+var emptyRadial = Charts.Radial(emptyTree, 0);
+var emptySun = Charts.Sun(emptyTree, 0);
+var emptyTimeline = Charts.Timeline(emptyTree, 2026);
+if (emptyFan.PeopleCount != 0 || emptyRadial.Nodes.Count != 0 || emptySun.Descendants != 0 || emptyTimeline.Rows.Count != 0)
+    throw new Exception("Empty tree charts");
+var single = new Tree { People = [new Person(1, "Один")] };
+var singleFan = Charts.Fan(single, 1);
+var singleRadial = Charts.Radial(single, 1);
+var singleSun = Charts.Sun(single, 1);
+if (singleFan.HasAncestors || singleFan.PeopleCount != 1 || singleRadial.ComponentSize != 1 || singleRadial.MaxDepth != 0 ||
+    singleRadial.Nodes.Count != 1 || singleSun.HasDescendants || Charts.Timeline(single, 2026).Rows.Count != 0)
+    throw new Exception("Single person charts");
+Console.WriteLine("OK: empty and single-person charts");
+
+var radialTrail = Charts.RadialTrail(radial, 5, 3);
+if (radialTrail.Count != 3 || radialTrail[0] != 5 || radialTrail[^1] != 3 || radialTrail[1] != 6)
+    throw new Exception("Radial trail");
+if (Charts.RadialTrail(radialNear, 5, 3).Count != 0) throw new Exception("Radial trail outside radius");
+var sunCollapsed = Charts.Sun(deepSun, 1, collapsed: new HashSet<int> { 2 });
+if (sunCollapsed.Nodes.Count != 1 || sunCollapsed.Descendants != 1 || sunCollapsed.Generations != 1 || sunCollapsed.Truncated != 0)
+    throw new Exception("Sun collapsed branch");
+var tipHyp = Charts.Tip(chartTree.People[0] with { Confidence = "Гипотеза" }, "поколение предков: 2");
+if (!tipHyp.Contains("уверенность: Гипотеза") || !tipHyp.Contains("поколение предков: 2") || !tipHyp.Contains("мужчина"))
+    throw new Exception("Tip text");
+if (Charts.Slice(chartTree, "all", 5) is not null) throw new Exception("Slice all");
+if (Charts.Slice(chartTree, "ancestors", 5) is not { Count: 2 } || Charts.Slice(chartTree, "descendants", 5) is not { Count: 3 } ||
+    Charts.Slice(chartTree, "1900_1950", 5) is not { Count: 4 } || Charts.Slice(chartTree, "female", 5) is not { Count: 5 } ||
+    Charts.Slice(chartTree, "male", 5) is not { Count: 4 } || Charts.Slice(chartTree, "dead", 5) is not { Count: 4 } ||
+    Charts.Slice(chartTree, "nosources", 5) is not { Count: 9 } || Charts.Slice(chartTree, "documented", 5) is not { Count: 0 } ||
+    Charts.Slice(chartTree, "noyear", 5) is not { Count: 0 } || Charts.Slice(chartTree, "nothypothesis", 5) is not { Count: 9 })
+    throw new Exception("Slices");
+var gaps = Charts.Quality(chartTree).ToDictionary(g => g.Key);
+if (gaps["noyear"].People.Count != 0 || gaps["deadnoyear"].People.Count != 0 || gaps["nostatus"].People.Count != 5 ||
+    gaps["notextdate"].People.Count != 9 || gaps["noplace"].People.Count != 0 || gaps["nosources"].People.Count != 9 ||
+    gaps["nophoto"].People.Count != 9 || gaps["nosex"].People.Count != 0 || gaps["noroots"].People.Count != 4 ||
+    gaps["hypothesis"].People.Count != 0)
+    throw new Exception("Quality gaps");
+var withConfidence = new Tree { Version = chartTree.Version, Name = chartTree.Name, People = [.. chartTree.People], Links = [.. chartTree.Links] };
+withConfidence.People[0] = withConfidence.People[0] with { Confidence = "Документ" };
+withConfidence.People.Add(new Person(10, "Без года", "летом", "") { Confidence = "Гипотеза" });
+if (Tree.Read(withConfidence.Json()).People[0].Confidence != "Документ") throw new Exception("Confidence roundtrip");
+if (Charts.Slice(withConfidence, "documented", 5) is not { Count: 1 } || Charts.Quality(withConfidence).First(g => g.Key == "hypothesis").People.Count != 1 ||
+    Charts.Quality(withConfidence).First(g => g.Key == "noyear").People.Count != 1)
+    throw new Exception("Confidence slices");
+Console.WriteLine("OK: radial trail, slices, quality and confidence");
+
+var fanCollapsed = Charts.Fan(chartTree, 5, collapsed: new HashSet<int> { 1 });
+if (fanCollapsed.PeopleCount != 3 || fanCollapsed.Cells.Any(c => c.Id == 1 && c.Generation > 1) || !fanCollapsed.Cells.Any(c => c.Id == 1 && c.Generation == 1))
+    throw new Exception("Fan collapsed branch");
+Console.WriteLine("OK: fan collapsed branch");
+
+var taskTree = new Tree { Version = 1, Name = "Задачи", People = [new Person(1, "Анна")], Links = [] };
+taskTree.Tasks.Add(new ResearchTask(1, "Запросить метрику", "ЧЦХД") { PersonId = 1, Place = "Гришкино" });
+taskTree.Tasks.Add(new ResearchTask(2, "Проверить гипотезу") { Done = true });
+var taskCopy = Tree.Read(taskTree.Json());
+if (taskCopy.Tasks.Count != 2 || taskCopy.Tasks[0].PersonId != 1 || taskCopy.Tasks[0].Place != "Гришкино" ||
+    !taskCopy.Tasks[1].Done || taskCopy.Tasks[0].Title != "Запросить метрику")
+    throw new Exception("Tasks roundtrip");
+foreach (var bad in new[] {
+    """{"Version":1,"Name":"T","People":[],"Links":[],"Tasks":[{"Id":1,"Title":""}]}""",
+    """{"Version":1,"Name":"T","People":[],"Links":[],"Tasks":[{"Id":1,"Title":"A","PersonId":99}]}""",
+    """{"Version":1,"Name":"T","People":[],"Links":[],"Tasks":[{"Id":1,"Title":"A"},{"Id":1,"Title":"B"}]}""",
+    """{"Version":1,"Name":"T","People":[],"Links":[],"Tasks":null}"""
+}) Reject(bad, "tasks " + bad[..Math.Min(40, bad.Length)]);
+if (LifeDate.OldStyle("1914-12-23") != "10.12.1914" || LifeDate.OldStyle("1900-01-01") != "20.12.1899" ||
+    LifeDate.OldStyle("1918-02-13") != "31.01.1918" || LifeDate.OldStyle("1918-02-14") != null ||
+    LifeDate.OldStyle("1894") != null || LifeDate.OldStyle("17 октября") != null)
+    throw new Exception("Old style dates");
+if (Charts.Slice(chartTree, "nophoto", 5) is not { Count: 9 } || Charts.Slice(chartTree, "noplace", 5) is not { Count: 0 } ||
+    Charts.Slice(chartTree, "noroots", 5) is not { Count: 4 } || Charts.Slice(chartTree, "hypotheses", 5) is not { Count: 0 })
+    throw new Exception("Additional slices");
+Console.WriteLine("OK: research tasks, old style dates, extra slices");

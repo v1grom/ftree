@@ -1,0 +1,226 @@
+@using System.Globalization
+@using Kindred
+@implements IDisposable
+
+@{
+    var model = Charts.Timeline(Tree, DateTime.Today.Year);
+    playMinYear = model.MinYear;
+    playMaxYear = model.MaxYear;
+    playEmpty = model.Rows.Count == 0;
+    var people = Tree.People.ToDictionary(p => p.Id);
+    double height = Top + model.Rows.Count * RowH + 24;
+    var longestPerson = people.GetValueOrDefault(model.LongestId);
+    var averageText = model.AverageAge?.ToString("0.#", CultureInfo.GetCultureInfo("ru-RU"));
+    var routeNodes = KinPath.Count > 0 ? KinPath.ToHashSet() : null;
+}
+
+<div class="chart-panel timeline-panel @(fit ? "fitted" : "")">
+@if (model.Rows.Count == 0)
+{
+    <p class="chart-empty">Ни у кого в дереве не указан год рождения — лента жизни пуста.</p>
+}
+else
+{
+    <div class="chart-actions">
+        <button class="chart-play" @onclick="TogglePlay" disabled="@playEmpty" title="Проиграть годы по ленте">@(playing ? "■ Стоп" : "▶ Время")</button>
+        <button class="chart-fit" @onclick="()=>fit=!fit">@(fit ? "Крупнее" : "Вписать")</button>
+    </div>
+    <div class="chart-scroll timeline-scroll">
+        <svg class="chart-svg timeline-svg" viewBox="0 0 @Svg.N(Width) @Svg.N(height)" style="@($"aspect-ratio:{Svg.N(Width)}/{Svg.N(height)}")" role="img" aria-label="Лента жизни">
+            <defs>
+                <linearGradient id="tl-fade-f" x1="0" x2="1" y1="0" y2="0">
+                    <stop offset="0" class="tl-stop-f" stop-opacity=".34" /><stop offset="1" class="tl-stop-f" stop-opacity=".04" />
+                </linearGradient>
+                <linearGradient id="tl-fade-m" x1="0" x2="1" y1="0" y2="0">
+                    <stop offset="0" class="tl-stop-m" stop-opacity=".34" /><stop offset="1" class="tl-stop-m" stop-opacity=".04" />
+                </linearGradient>
+                <linearGradient id="tl-fade-u" x1="0" x2="1" y1="0" y2="0">
+                    <stop offset="0" class="tl-stop-u" stop-opacity=".34" /><stop offset="1" class="tl-stop-u" stop-opacity=".04" />
+                </linearGradient>
+            </defs>
+            @for (int year = model.MinYear; year < model.MaxYear; year += 10)
+            {
+                if ((year / 10) % 2 == 0)
+                {
+                    double x = XPos(model, year);
+                    double width = XPos(model, year + 10) - x;
+                    <rect class="tl-band" x="@Svg.N(x)" y="@Svg.N(Top - 12)" width="@Svg.N(width)" height="@Svg.N(height - 30 - (Top - 12))" />
+                }
+            }
+            @for (int year = model.MinYear; year <= model.MaxYear; year += 10)
+            {
+                double x = XPos(model, year);
+                <line class="tl-grid-line" x1="@Svg.N(x)" y1="@Svg.N(Top - 12)" x2="@Svg.N(x)" y2="@Svg.N(height - 18)" />
+                @((MarkupString)Svg.Text("tl-tick", x, 20, year.ToString(), "text-anchor=\"middle\""))
+            }
+            <line class="tl-now" x1="@Svg.N(XPos(model, model.NowYear))" y1="@Svg.N(Top - 14)" x2="@Svg.N(XPos(model, model.NowYear))" y2="@Svg.N(height - 18)" />
+            @((MarkupString)Svg.Text("tl-now-label", XPos(model, model.NowYear) - 4, 35, model.NowYear.ToString(), "text-anchor=\"end\""))
+            @if (playYear is int showYear)
+            {
+                double lineX = XPos(model, showYear);
+                <line class="tl-play-line" x1="@Svg.N(lineX)" y1="@Svg.N(Top - 14)" x2="@Svg.N(lineX)" y2="@Svg.N(height - 18)" />
+                @((MarkupString)Svg.Text("tl-play-year", Math.Clamp(lineX, Left + 22, Width - 30), 12, showYear.ToString(), "text-anchor=\"middle\""))
+            }
+            @for (int i = 0; i < model.Rows.Count; i++)
+            {
+                var row = model.Rows[i];
+                var p = people[row.Id];
+                double cy = Top + i * RowH + RowH / 2;
+                bool selected = Selected == row.Id;
+                var fillClass = Charts.SexClass(p);
+                var strokeClass = StrokeClass(p);
+                bool dimmed = Slice is not null && !Slice.Contains(row.Id);
+                bool hyp = p.Confidence == "Гипотеза";
+                bool route = routeNodes?.Contains(row.Id) == true;
+                bool future = playYear is int currentYear && row.BirthYear > currentYear;
+                bool past = playYear is int pastYear && row.DeathYear is int death && death < pastYear;
+                var rowTip = Charts.Tip(p, row.DeathYear is int dy ? $"возраст: {dy - row.BirthYear}" : "год смерти не указан");
+                <g class="tl-row @(selected ? "sel" : "") @(dimmed ? "dim" : "") @(hyp ? "hyp" : "") @(route ? "route" : "") @(future ? "future" : "") @(past ? "past" : "")"
+                   data-id="@row.Id" data-selected="@(selected ? "true" : "false")" data-tip="@rowTip"
+                   @onclick="() => OnSelect.InvokeAsync(row.Id)" @onkeydown="e => Activate(e, row.Id)" tabindex="0" role="button" aria-label="@Charts.Tooltip(p)">
+                    <rect class="tl-bg" x="0" y="@Svg.N(Top + i * RowH)" width="@Svg.N(Width)" height="@Svg.N(RowH)" />
+                    @((MarkupString)Svg.Text("tl-name" + (p.Status == "Умер" ? " dead" : ""), Left - 10, cy + 4, Charts.ShortName(p), "text-anchor=\"end\""))
+                    @if (row.DeathYear is int deathYear)
+                    {
+                        double x1 = XPos(model, row.BirthYear), x2 = XPos(model, deathYear);
+                        double barWidth = Math.Max(2, x2 - x1);
+                        <rect class="tl-bar @fillClass" x="@Svg.N(x1)" y="@Svg.N(cy - 4)" width="@Svg.N(barWidth)" height="8" opacity=".86" />
+                        @if (deathYear - row.BirthYear >= 10 && barWidth >= 26)
+                        {
+                            @((MarkupString)Svg.Text("tl-age", x2 + 5, cy + 3.5, (deathYear - row.BirthYear).ToString()))
+                        }
+                    }
+                    else if (p.Status == "Умер")
+                    {
+                        double x1 = XPos(model, row.BirthYear);
+                        <line class="tl-died @strokeClass" x1="@Svg.N(x1)" y1="@Svg.N(cy)" x2="@Svg.N(x1 + 26)" y2="@Svg.N(cy)" />
+                        @((MarkupString)Svg.Text("tl-age", x1 + 31, cy + 3.5, "†?"))
+                    }
+                    else
+                    {
+                        double x1 = XPos(model, row.BirthYear), x2 = XPos(model, model.NowYear);
+                        double barWidth = Math.Max(2, x2 - x1);
+                        <rect class="tl-bar" x="@Svg.N(x1)" y="@Svg.N(cy - 4)" width="@Svg.N(barWidth)" height="8" style="fill:url(#@FadeId(p))" />
+                        <rect class="tl-start @fillClass" x="@Svg.N(x1)" y="@Svg.N(cy - 4)" width="3" height="8" />
+                    }
+                    @foreach (var ev in p.Events)
+                    {
+                        if (Charts.Year(ev.Date) is int eventYear && eventYear >= model.MinYear && eventYear <= model.MaxYear
+                            && (playYear is not int shownYear || eventYear <= shownYear))
+                        {
+                            double eventX = XPos(model, eventYear);
+                            var eventTip = string.Join("\n", new[]
+                            {
+                                string.IsNullOrWhiteSpace(ev.Title) ? "Событие" : ev.Title,
+                                (ev.Date == "" ? "" : LifeDate.Parse(ev.Date).Format()) + (ev.Place == "" ? "" : " · " + ev.Place),
+                                p.DisplayName()
+                            }.Where(line => line != ""));
+                            <circle class="tl-event @(p.Confidence == "Гипотеза" ? "hyp" : "")" cx="@Svg.N(eventX)" cy="@Svg.N(cy)" r="2.8" data-tip="@eventTip" />
+                        }
+                    }
+                </g>
+            }
+        </svg>
+    </div>
+    <span class="scroll-hint" aria-hidden="true">← прокрутите →</span>
+    <div class="chart-legend">
+        <span class="legend-item"><i class="sw sex-f"></i>женщина</span>
+        <span class="legend-item"><i class="sw sex-m"></i>мужчина</span>
+        <span class="legend-item"><i class="sw sex-m strong"></i>известны рождение и смерть</span>
+        <span class="legend-item"><i class="sw gradient"></i>год смерти не указан — полоса затухает</span>
+        <span class="legend-item"><i class="sw-line died"></i>умер, год смерти не указан</span>
+        <span class="legend-item"><i class="sw-event"></i>событие из карточки</span>
+        <span class="legend-item"><i class="sw-line now"></i>@model.NowYear год</span>
+    </div>
+    <p class="chart-hint">
+        На ленте <b>@model.Rows.Count</b> из <b>@model.TotalPeople</b> человек; без года рождения — <b>@model.Undated</b>.
+        @if (model.AverageAge is not null)
+        {
+            <span> Известны обе даты у <b>@model.WithBothDates</b>, средний возраст — <b>@averageText</b> (по @model.AverageAgeCount чел.).</span>
+        }
+        else
+        {
+            <span> Известны обе даты у <b>@model.WithBothDates</b>.</span>
+        }
+        @if (longestPerson is not null && model.LongestAge > 0)
+        {
+            <span> Самая длинная подтверждённая жизнь — <b>@Charts.ShortName(longestPerson)</b>, @model.LongestAge @YearsLabel(model.LongestAge).</span>
+        }
+    </p>
+}
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Tree Tree { get; set; } = default!;
+    [Parameter] public int Selected { get; set; }
+    [Parameter] public EventCallback<int> OnSelect { get; set; }
+    [Parameter] public IReadOnlySet<int>? Slice { get; set; }
+    [Parameter] public IReadOnlyList<int> KinPath { get; set; } = [];
+    bool fit, playing;
+    int? playYear;
+    int playMinYear, playMaxYear;
+    bool playEmpty;
+    System.Threading.Timer? timer;
+
+    void TogglePlay()
+    {
+        if (playing)
+        {
+            StopPlay();
+            return;
+        }
+        if (playEmpty) return;
+        if (playYear is null || playYear >= playMaxYear) playYear = playMinYear;
+        playing = true;
+        timer?.Dispose();
+        timer = new System.Threading.Timer(_ => InvokeAsync(() =>
+        {
+            if (!playing) return;
+            if (playYear is int year && year < playMaxYear)
+            {
+                playYear = year + 1;
+                StateHasChanged();
+            }
+            else
+            {
+                StopPlay();
+            }
+        }), null, 120, 90);
+    }
+
+    void StopPlay()
+    {
+        playing = false;
+        playYear = null;
+        timer?.Dispose();
+        timer = null;
+        StateHasChanged();
+    }
+
+    public void Dispose()
+    {
+        timer?.Dispose();
+        timer = null;
+    }
+
+    const double Left = 210, Right = 26, Top = 46, RowH = 14, Width = 1120;
+
+    async Task Activate(KeyboardEventArgs e, int id)
+    {
+        if (e.Key is "Enter" or " ") await OnSelect.InvokeAsync(id);
+    }
+
+    static string YearsLabel(int years) => years % 100 is >= 11 and <= 14 ? "лет" : (years % 10) switch
+    {
+        1 => "год",
+        2 or 3 or 4 => "года",
+        _ => "лет"
+    };
+
+    static double XPos(TimelineModel model, int year) =>
+        Left + (year - model.MinYear) * (Width - Left - Right) / Math.Max(1, model.MaxYear - model.MinYear);
+
+    static string StrokeClass(Person p) => p.Sex switch { "Ж" => "stroke-f", "М" => "stroke-m", _ => "stroke-u" };
+
+    static string FadeId(Person p) => p.Sex switch { "Ж" => "tl-fade-f", "М" => "tl-fade-m", _ => "tl-fade-u" };
+}

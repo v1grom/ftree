@@ -26,6 +26,10 @@
             <input aria-label="@($"Конец периода · {Label}")" inputmode="numeric" maxlength="4" placeholder="По год" value="@end" @onchange="SetEnd" />
         }
     }
+    @if (LifeDate.OldStyle(start) is { } oldStyle)
+    {
+        <small class="calendar-note">Старый стиль: @oldStyle</small>
+    }
     @if (message != "")
     {
         <div role="alert">@message @if (Value != "") { <span>Сохранено — @Value</span> }</div>

@@ -36,6 +36,8 @@ public readonly record struct LifeDate(Precision Mode, string Start, string End 
         Precision.Before => (compact ? "<" : "до ") + Start,
         Precision.After => (compact ? ">" : "после ") + Start,
         Precision.Range => $"{Start}–{End}",
+        Precision.Text when compact && Start.StartsWith("около ", StringComparison.Ordinal)
+            && Parse(Start[6..]) is { Mode: Precision.Exact, Start.Length: 10 } date => "≈" + date.Start[..4],
         _ => Start
     };
 
@@ -50,6 +52,26 @@ public readonly record struct LifeDate(Precision Mode, string Start, string End 
         if (Mode == Precision.After) year++;
         if (year is < 1 or > 9999) return null;
         return upper ? new(year, 12, 31) : new(year, 1, 1);
+    }
+
+    public static string? OldStyle(string value)
+    {
+        var parsed = Parse(value);
+        if (parsed.Mode != Precision.Exact || parsed.Start.Length != 10) return null;
+        if (!DateOnly.TryParseExact(parsed.Start, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) return null;
+        if (date >= new DateOnly(1918, 2, 14)) return null;
+        int a = (14 - date.Month) / 12;
+        int y = date.Year + 4800 - a;
+        int m = date.Month + 12 * a - 3;
+        int jdn = date.Day + (153 * m + 2) / 5 + 365 * y + y / 4 - y / 100 + y / 400 - 32045;
+        int c = jdn + 32082;
+        int d = (4 * c + 3) / 1461;
+        int e = c - 1461 * d / 4;
+        int m2 = (5 * e + 2) / 153;
+        int day = e - (153 * m2 + 2) / 5 + 1;
+        int month = m2 + 3 - 12 * (m2 / 10);
+        int year = d - 4800 + (m2 / 10);
+        return $"{day:00}.{month:00}.{year:0000}";
     }
 
     public static string Summary(string birth, string death, DateOnly today)

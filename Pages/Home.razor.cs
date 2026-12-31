@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.JSInterop;
 
 namespace Kindred.Pages;
@@ -18,6 +19,151 @@ public partial class Home
     bool Locked => Compact || sideways;
     string Pattern => Local ? "near" : Compact ? direction.ToString() : sideways ? "side" : "family";
 
+    GraphKind graph = GraphKind.Tree;
+    int fanCenter, radialCenter, sunRoot, radialDepth = 4, fanCompare, sunCompare;
+    string chartKey = "";
+    bool presentation;
+    string slice = "all";
+    int lastRevealedSelected = -1, lastRevealedGraph = -1;
+    static readonly (GraphKind Kind, string Title, string ShortTitle, string Hint)[] Views =
+    [
+        (GraphKind.Tree, "Дерево", "Дерево", "Привычное дерево: карточки, связи и ручное расположение"),
+        (GraphKind.Fan, "Веер предков", "Веер", "Полукруглая родословная: кольца — поколения, пунктир — неизвестный родитель"),
+        (GraphKind.Radial, "Круг родства", "Круг", "Радиальная сеть: кольца — кратчайшие цепочки связей от выбранного человека"),
+        (GraphKind.Sun, "Солнце потомков", "Солнце", "Круговая диаграмма ветвей: угол дуги пропорционален числу потомков"),
+        (GraphKind.Timeline, "Лента жизни", "Лента", "Годы жизни по горизонтали: видно, кто с кем жил в одну эпоху")
+    ];
+    string GraphTitle => Views.First(v => v.Kind == graph).Title;
+    string GraphHint => Views.First(v => v.Kind == graph).Hint;
+
+    Tree? descendantCacheFor;
+    Dictionary<int, int>? descendantCache;
+    Dictionary<int, int> DescendantCounts()
+    {
+        if (!ReferenceEquals(descendantCacheFor, tree) || descendantCache is null)
+        {
+            descendantCacheFor = tree;
+            descendantCache = Charts.DescendantCounts(tree);
+        }
+        return descendantCache;
+    }
+    int FallbackCenter()
+    {
+        if (tree.People.Count == 0) return 0;
+        if (selected != 0 && tree.People.Any(p => p.Id == selected)) return selected;
+        if (tree.HomeId is int home && tree.People.Any(p => p.Id == home)) return home;
+        var degree = tree.Links.SelectMany(l => new[] { l.A, l.B }).ToLookup(i => i);
+        return tree.People.MaxBy(p => degree[p.Id].Count())!.Id;
+    }
+    int DefaultSunRoot(Dictionary<int, int>? counts = null)
+    {
+        if (tree.People.Count == 0) return 0;
+        var map = counts ?? DescendantCounts();
+        int fallback = selected != 0 && tree.People.Any(p => p.Id == selected) ? selected
+            : tree.HomeId is int home && tree.People.Any(p => p.Id == home) ? home
+            : tree.People[0].Id;
+        if (map.GetValueOrDefault(fallback) > 0) return fallback;
+        var best = map.Where(kv => kv.Value > 0).OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).FirstOrDefault();
+        return best.Key != 0 ? best.Key : fallback;
+    }
+    void EnsureCenters()
+    {
+        if (tree.People.Count == 0) return;
+        if (!tree.People.Any(p => p.Id == fanCenter)) fanCenter = FallbackCenter();
+        if (!tree.People.Any(p => p.Id == radialCenter)) radialCenter = FallbackCenter();
+        var counts = DescendantCounts();
+        bool anyDescendants = counts.Values.Any(v => v > 0);
+        if (!tree.People.Any(p => p.Id == sunRoot) || (anyDescendants && counts.GetValueOrDefault(sunRoot) == 0))
+            sunRoot = DefaultSunRoot(counts);
+        if (sunCompare != 0 && (sunCompare == sunRoot || !tree.People.Any(p => p.Id == sunCompare) || counts.GetValueOrDefault(sunCompare) == 0))
+            sunCompare = 0;
+        if (fanCompare != 0 && (fanCompare == fanCenter || !tree.People.Any(p => p.Id == fanCompare)))
+            fanCompare = 0;
+    }
+    HashSet<int>? SliceIds() => Charts.Slice(tree, slice, FallbackCenter());
+    IReadOnlyList<int> CurrentRadialTrail()
+    {
+        if (graph != GraphKind.Radial || selected == 0) return [];
+        var model = Charts.Radial(tree, RadialCenter, radialDepth == 0 ? null : radialDepth);
+        return Charts.RadialTrail(model, RadialCenter, selected);
+    }
+    void SliceChanged(ChangeEventArgs e) => slice = Value(e);
+    void SetSunCompare(ChangeEventArgs e)
+    {
+        if (int.TryParse(Value(e), out var id) && (id == 0 || (tree.People.Any(p => p.Id == id) && id != SunRoot && DescendantCounts().GetValueOrDefault(id) > 0)))
+            sunCompare = id;
+    }
+    async Task TogglePresentation()
+    {
+        presentation = !presentation;
+        await JS.InvokeVoidAsync("view.presentation", presentation);
+    }
+    Task ExportChart(string format) => JS.InvokeVoidAsync("view.exportChart", tree.Name, format).AsTask();
+    Task ExportSvg() => ExportChart("svg");
+    Task ExportPng() => ExportChart("png");
+    Task PrintChart() => JS.InvokeVoidAsync("view.printChart", false).AsTask();
+    Task PrintChartMono() => JS.InvokeVoidAsync("view.printChart", true).AsTask();
+    [JSInvokable]
+    public void Adjacent(int direction)
+    {
+        if (tree.People.Count == 0) return;
+        var list = tree.BySurname(byMaiden).ToList();
+        int index = list.FindIndex(p => p.Id == selected);
+        int next = index < 0 ? (direction > 0 ? 0 : list.Count - 1) : (index + direction + list.Count) % list.Count;
+        Select(list[next].Id);
+        StateHasChanged();
+    }
+    int FanCenter => tree.People.Any(p => p.Id == fanCenter) ? fanCenter : FallbackCenter();
+    int RadialCenter => tree.People.Any(p => p.Id == radialCenter) ? radialCenter : FallbackCenter();
+    int SunRoot => tree.People.Any(p => p.Id == sunRoot) ? sunRoot : DefaultSunRoot();
+
+    void SetGraph(GraphKind next)
+    {
+        if (graph == next) return;
+        if (next != GraphKind.Tree && tree.People.Count == 0) return;
+        graph = next;
+        CloseMenu();
+        query = "";
+        if (graph == GraphKind.Tree)
+        {
+            RefreshLine();
+            fit = true;
+            chartKey = "";
+        }
+        else
+        {
+            fit = false;
+            chartKey = "";
+            EnsureCenters();
+        }
+    }
+    void SetFanCenter(ChangeEventArgs e)
+    {
+        if (int.TryParse(Value(e), out var id) && tree.People.Any(p => p.Id == id))
+        {
+            fanCenter = id;
+            if (fanCompare == id) fanCompare = 0;
+        }
+    }
+    void SetFanCompare(ChangeEventArgs e)
+    {
+        if (int.TryParse(Value(e), out var id) && (id == 0 || (tree.People.Any(p => p.Id == id) && id != FanCenter)))
+            fanCompare = id;
+    }
+    void SetRadialCenter(ChangeEventArgs e)
+    {
+        if (int.TryParse(Value(e), out var id) && tree.People.Any(p => p.Id == id)) radialCenter = id;
+    }
+    void SetSunRoot(ChangeEventArgs e)
+    {
+        if (int.TryParse(Value(e), out var id) && tree.People.Any(p => p.Id == id))
+        {
+            sunRoot = id;
+            if (sunCompare == id) sunCompare = 0;
+        }
+    }
+
+
     void PatternChanged(ChangeEventArgs args)
     {
         var value=Value(args);
@@ -28,7 +174,7 @@ public partial class Home
         mode=value is "Up" or "Down" or "Both" ? LineView.Only : LineView.All;
         if ((nearby || mode==LineView.Only) && selected==0 && tree.People.Count>0){
             var degree=tree.Links.SelectMany(l=>new[]{l.A,l.B}).ToLookup(i=>i);
-            Select(tree.People.MaxBy(p=>degree[p.Id].Count())!.Id);
+            Select(tree.HomeId ?? tree.People.MaxBy(p=>degree[p.Id].Count())!.Id);
             details=false;
         }
         RefreshLine(); fit=true;
@@ -37,6 +183,7 @@ public partial class Home
     List<Tree> past = [], future = [];
     DotNetObjectReference<Home>? self;
     static string Value(ChangeEventArgs e) => e.Value?.ToString()?.Trim() ?? "";
+    string OptionLabel(Person p) => p.ListName(byMaiden) + (Charts.Year(p.Birth) is int year ? $" · {year}" : "");
     static string Initials(Person p) => string.Concat(p.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(s => s[..1])).ToUpperInvariant();
     static MarkupString Icon(string name) => new($"<i style='mask-image:url(icons/{name}.svg)'></i>");
 
@@ -62,22 +209,72 @@ public partial class Home
             ready = fit = true;
             StateHasChanged();
         }
-        else if (fit)
+        else if (fit && graph == GraphKind.Tree)
         {
             fit = false;
             self ??= DotNetObjectReference.Create(this);
-            await JS.InvokeVoidAsync("view.init", self, selected);
+            await JS.InvokeVoidAsync("view.init", self, selected == 0 ? tree.HomeId : selected);
+        }
+        else if (graph != GraphKind.Tree)
+        {
+            var key = graph switch
+            {
+                GraphKind.Fan => $"fan:{FanCenter}:{fanCompare}",
+                GraphKind.Radial => $"radial:{RadialCenter}:{radialDepth}",
+                GraphKind.Sun => $"sun:{SunRoot}:{sunCompare}",
+                _ => "timeline"
+            };
+            bool chartChanged = key != chartKey;
+            if (chartChanged)
+            {
+                chartKey = key;
+                await JS.InvokeVoidAsync("view.centerCharts");
+            }
+            if (chartChanged || selected != lastRevealedSelected || (int)graph != lastRevealedGraph)
+            {
+                lastRevealedSelected = selected;
+                lastRevealedGraph = (int)graph;
+                if (selected != 0) await JS.InvokeVoidAsync("view.revealSelected");
+            }
         }
     }
     [JSInvokable]
     public void ScreenChanged(bool small)
     {
-        mobile=small; menu=false; details=!small; fit=true; StateHasChanged();
+        mobile=small; menu=false; details=!small; fit=graph==GraphKind.Tree; StateHasChanged();
     }
     public void Dispose() => self?.Dispose();
     Person? draft;
     string panel="Основное", relation="";
-    bool audit, explore;
+    bool audit, explore, tasksOpen;
+    string taskTitle="", taskPlace="", taskNote="";
+    int taskPerson;
+    int OpenTasks => tree.Tasks.Count(x => !x.Done);
+    void TaskPersonChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(Value(e), out var id)) taskPerson = id;
+    }
+    async Task AddTask()
+    {
+        var title = taskTitle.Trim();
+        if (title == "") { error = "Укажите, что нужно найти."; return; }
+        int id = tree.Tasks.Select(x => x.Id).DefaultIfEmpty().Max() + 1;
+        var note = taskNote.Trim();
+        var place = taskPlace.Trim();
+        var personId = taskPerson;
+        await Change(t => t.Tasks.Add(new ResearchTask(id, title, note) { PersonId = personId, Place = place }));
+        if (error == "") { taskTitle = taskPlace = taskNote = ""; taskPerson = 0; }
+    }
+    Task ToggleTask(ResearchTask task, ChangeEventArgs e)
+    {
+        bool done = e.Value is bool value && value;
+        return Change(t =>
+        {
+            int i = t.Tasks.FindIndex(x => x.Id == task.Id);
+            if (i >= 0) t.Tasks[i] = t.Tasks[i] with { Done = done };
+        });
+    }
+    Task DeleteTask(int id) => Change(t => t.Tasks.RemoveAll(x => x.Id == id));
     async Task OpenEntry(Person p){
         explore=false;
         await Find(p);
@@ -160,29 +357,52 @@ public partial class Home
     void Select(int id)
     {
         bool first = selected == 0;
-        fit |= Compact || (id != 0 && first);
+        bool treeMode = graph == GraphKind.Tree;
+        if (treeMode) fit |= Compact || (id != 0 && first);
         CloseMenu();
         if(id==0){
-            nearby=false;
-            if(mode==LineView.Only) mode=LineView.All;
+            if (treeMode)
+            {
+                nearby=false;
+                if(mode==LineView.Only) mode=LineView.All;
+            }
         }
         if (id == 0 || first) details = !mobile;
-        if (mobile && id!=0) { details=false; fit=true; }
-        if (id == 0) direction = Direction.Both;
+        if (mobile && id!=0) { details=false; if (treeMode) fit=true; }
+        if (id == 0 && treeMode) direction = Direction.Both;
         audit = false;
+        if (id != 0) tasksOpen = false;
         draft = null;
         panel = "Основное";
         target = other = 0;
         kin = ([], "");
         selected = id;
         query = "";
-        RefreshLine();
-        fit |= Compact;
+        if (treeMode)
+        {
+            RefreshLine();
+            fit |= Compact;
+        }
+    }
+    async Task SearchKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") { CloseMenu(); query = ""; }
+        if (e.Key == "Enter" && query.Trim() != "" &&
+            tree.BySurname(byMaiden).FirstOrDefault(p => p.Matches(query)) is {} match)
+            await Find(match);
+    }
+    void GoHome()
+    {
+        folded.Clear();
+        sideways = false;
+        Select(0);
+        fit = true;
     }
     async Task Find(Person p)
     {
         folded.Clear(); Select(p.Id);
-        if (Locked || mobile) { fit=true; return; }
+        if (graph != GraphKind.Tree) return;
+        if (Locked || mobile || fit) { fit=true; return; }
         fit = false;
         await JS.InvokeVoidAsync("view.center", pos[p.Id].x, pos[p.Id].y);
     }
@@ -199,17 +419,22 @@ public partial class Home
         try
         {
             // Copy positions for dragging, share immutable photo strings across undo snapshots.
-            var next = new Tree {Version=tree.Version,Name=tree.Name,
-                People=tree.People.Select(p=>p with {}).ToList(),Links=[..tree.Links]};
+            var next = new Tree {Version=tree.Version,Name=tree.Name,HomeId=tree.HomeId,
+                People=tree.People.Select(p=>p with {}).ToList(),Links=[..tree.Links],
+                Tasks=tree.Tasks.Select(x=>x with {}).ToList()};
             action(next);
-            if (next.Name==tree.Name && tree.People.SequenceEqual(next.People) && tree.Links.SequenceEqual(next.Links)) return;
+            if (next.HomeId==tree.HomeId && next.Name==tree.Name && tree.People.SequenceEqual(next.People) &&
+                tree.Links.SequenceEqual(next.Links) && tree.Tasks.SequenceEqual(next.Tasks)) return;
             if(next.People.Any(p=>string.IsNullOrWhiteSpace(p.Name)))
                 throw new InvalidDataException("Укажите имя или фамилию.");
             pos = next.Arrange();
             past.Add(tree);
             if (past.Count > 60) past.RemoveAt(0);
             future.Clear();
-            tree = next; error = ""; fit |= arrange;
+            tree = next; error = "";
+            if (graph == GraphKind.Tree) fit |= arrange;
+            if (tree.People.Count == 0) graph = GraphKind.Tree;
+            else if (graph != GraphKind.Tree) EnsureCenters();
             if (current == null) Select(0);
             else
             {
@@ -225,7 +450,10 @@ public partial class Home
         if (source.Count == 0) return;
         folded.Clear(); target.Add(tree);
         tree = source[^1]; source.RemoveAt(source.Count - 1);
-        pos = tree.Arrange(); fit = true; error = ""; Select(current?.Id ?? 0);
+        pos = tree.Arrange(); error = ""; Select(current?.Id ?? 0);
+        if (tree.People.Count == 0) graph = GraphKind.Tree;
+        fit = graph == GraphKind.Tree;
+        if (graph != GraphKind.Tree) EnsureCenters();
         await Save();
     }
     Task Edit(Func<Person, Person> edit) => Change(t =>
@@ -240,10 +468,11 @@ public partial class Home
     }
     Task UpdatePerson(Person next) => next.Id==selected ? Edit(_=>next) : Task.CompletedTask;
     void Begin(string role=""){
-        menu=false; audit=false; relation=role; query="";
+        menu=false; audit=false; tasksOpen=false; relation=role; query="";
         draft=new Person(0,""){Sex=role=="Отец"?"М":role=="Мать"?"Ж":""};
     }
     Task Add(bool link){
+        if(!link && graph!=GraphKind.Tree) SetGraph(GraphKind.Tree);
         if(link && other!=0) return Insert(null,other,kind);
         Begin(link?kind:"");
         return Task.CompletedTask;
@@ -260,7 +489,12 @@ public partial class Home
     async Task Delete()
     {
         if (await JS.InvokeAsync<bool>("confirm", $"Удалить карточку «{current?.Name}» и её связи?"))
-            await Change(t => { t.Links.RemoveAll(l => l.A == selected || l.B == selected); t.People.RemoveAll(p => p.Id == selected); }, true);
+            await Change(t => {
+                t.Links.RemoveAll(l => l.A == selected || l.B == selected);
+                t.People.RemoveAll(p => p.Id == selected);
+                t.Tasks = t.Tasks.Select(x => x.PersonId == selected ? x with { PersonId = 0 } : x).ToList();
+                if(t.HomeId==selected) t.HomeId=null;
+            }, true);
     }
     Task Auto() => Change(t => { foreach (var p in t.People) p.X = p.Y = null; }, true);
     [JSInvokable]
@@ -286,7 +520,7 @@ public partial class Home
     async Task Replace(Tree next)
     {
         folded.Clear(); Select(0);
-        await Change(t => { t.Name = next.Name; t.People = next.People; t.Links = next.Links; }, true);
+        await Change(t => { t.HomeId = next.HomeId; t.Name = next.Name; t.People = next.People; t.Links = next.Links; t.Tasks = next.Tasks; }, true);
     }
     async Task Import(InputFileChangeEventArgs e)
     {

@@ -24,6 +24,12 @@
         <option value="">Неизвестно</option><option value="Жив">Жив(а)</option><option value="Умер">Умер(ла)</option>
     </select></label>
 </div>
+    <label>Уверенность в данных<select value="@person.Confidence" @onchange="e=>Update(person with {Confidence=Value(e)})">
+        <option value="">Не указано</option>
+        <option value="Документ">Документ</option>
+        <option value="Семейное свидетельство">Семейное свидетельство</option>
+        <option value="Гипотеза">Гипотеза</option>
+    </select></label>
     <label>Девичья фамилия<input value="@person.MaidenName" @onchange="e=>Update(person with {MaidenName=Value(e)})" /></label>
     <div class="dates">
         <LifeDateField Label="Рождение" Value="@person.Birth" ValueChanged="v=>Update(person with {Birth=v})" />
@@ -35,8 +41,8 @@
     }
     <label>Место рождения<input value="@person.Place" @onchange="e=>Update(person with {Place=Value(e)})" /></label>
     <label>Место смерти<input value="@person.DeathPlace" @onchange="e=>Update(person with {DeathPlace=Value(e)})" /></label>
-    <label>Источники<textarea rows="2" placeholder="Архив, документ или ссылка" value="@person.Sources" @onchange="e=>Update(person with {Sources=Value(e)})"></textarea></label>
-    <label>Заметки<textarea rows="4" value="@person.Notes" @onchange="e=>Update(person with {Notes=Value(e)})"></textarea></label>
+    <label>Источники<textarea rows="@(person.Sources.Length > 240 ? 10 : 2)" placeholder="Архив, документ или ссылка" value="@person.Sources" @onchange="e=>Update(person with {Sources=Value(e)})"></textarea></label>
+    <label>Заметки<textarea rows="@(person.Notes.Length > 240 ? 12 : 4)" value="@person.Notes" @onchange="e=>Update(person with {Notes=Value(e)})"></textarea></label>
 
 <h3>События жизни</h3>
 @for(int i=0;i<person.Events.Length;i++){

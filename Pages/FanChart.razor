@@ -1,0 +1,202 @@
+@using Kindred
+
+@{
+    var model = Charts.Fan(Tree, Center, collapsed: collapsed);
+    var people = Tree.People.ToDictionary(p => p.Id);
+    people.TryGetValue(model.CenterId, out var center);
+    bool canCollapse = Selected != 0 && Selected != Center
+        && model.Cells.Any(c => c.Id == Selected && c.Generation > 0)
+        && Tree.Links.Any(l => !l.Couple && l.B == Selected);
+    bool selectedCollapsed = collapsed.Contains(Selected);
+    var rootGiven = center is null ? null : Charts.TryFit(Charts.Given(center), 82, 17, 600, 11);
+    var rootSurname = center is null || center.Surname == "" ? null : Charts.TryFit(center.Surname, 82, 12, 400, 8);
+    int? rootYear = center is null ? null : Charts.Year(center.Birth);
+    double rootCy = model.HasAncestors ? 662 : 360;
+    var selectedCell = model.Cells.FirstOrDefault(c => c.Id == Selected);
+    var routeSet = KinPath.Count > 0 ? KinPath.ToHashSet() : null;
+    var rootTip = center is null ? "" : Charts.Tip(center, "центр веера");
+    var multiParentNote = model.MultiParentId is int multiId && people.TryGetValue(multiId, out var multiPerson)
+        ? $" У человека «{Charts.ShortName(multiPerson)}» указано {model.MultiParentCount} родителя — сектор делится на {model.MultiParentCount} части."
+        : "";
+}
+
+<div class="chart-panel fan-panel @(fit ? "fitted" : "")">
+@if (center is null)
+{
+    <p class="chart-empty">В дереве пока нет людей.</p>
+}
+else
+{
+    <div class="chart-actions">
+        @if (canCollapse)
+        {
+            <button class="chart-collapse" @onclick="()=>ToggleCollapse(Selected)">@(selectedCollapsed ? "Развернуть ветвь" : "Свернуть ветвь")</button>
+        }
+        <button class="chart-fit" @onclick="()=>fit=!fit">@(fit ? "Крупнее" : "Вписать")</button>
+    </div>
+    <div class="chart-scroll">
+        <svg class="chart-svg fan-svg" viewBox="0 0 1240 720" style="aspect-ratio:1240/720" role="img" aria-label="Веер предков: @center.Name">
+            @if (!model.HasAncestors)
+            {
+                @((MarkupString)Svg.Text("chart-empty-label", 620, rootCy + 92, "У выбранного человека не указаны родители — веер не раскрывается", "text-anchor=\"middle\""))
+            }
+            else
+            {
+                @foreach (var cell in model.Cells.Where(c => c.Id == null))
+                {
+                    <path class="fan-empty" d="@Sector(cell)" />
+                }
+                @foreach (var cell in model.Cells.Where(c => c.Id != null && c.Generation > 0))
+                {
+                    var id = cell.Id!.Value;
+                    var p = people[id];
+                    var label = Label(cell, people);
+                    var fill = Charts.Tint(Charts.BranchColor(cell.Branch), cell.Generation == 1 ? 0.22 : 0.16);
+                    bool dimmed = Slice is not null && !Slice.Contains(id);
+                    bool hyp = p.Confidence == "Гипотеза";
+                    bool route = routeSet?.Contains(id) == true;
+                    var tip = Charts.Tip(p, $"поколение предков: {cell.Generation}");
+                    <g class="fan-node @(dimmed ? "dim" : "") @(hyp ? "hyp" : "") @(route ? "route" : "")"
+                       data-id="@id" data-selected="@(Selected == id ? "true" : "false")"
+                       data-tip="@tip"
+                       @onclick="() => OnSelect.InvokeAsync(id)" @onkeydown="e => Activate(e, id)" tabindex="0" role="button" aria-label="@Charts.Tooltip(p)">
+                        <path class="fan-arc" d="@Sector(cell)" style="fill:@fill" />
+                        @if (label is { } l)
+                        {
+                            @((MarkupString)Svg.Text("fan-label", l.X, l.Y, l.Text,
+                                $"transform=\"rotate({Svg.N(l.Rotation)} {Svg.N(l.X)} {Svg.N(l.Y)})\" text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"{Svg.N(l.Size)}\" font-weight=\"{l.Weight}\""))
+                        }
+                    </g>
+                }
+                @if (selectedCell is { Generation: > 0 } picked)
+                {
+                    <path class="fan-sel" d="@Sector(picked)" />
+                }
+            }
+            <g class="fan-node fan-root @(Slice is not null && !Slice.Contains(center.Id) ? "dim" : "") @(center.Confidence == "Гипотеза" ? "hyp" : "") @(routeSet?.Contains(center.Id) == true ? "route" : "")"
+               data-id="@center.Id" data-selected="@(Selected == center.Id ? "true" : "false")"
+               data-tip="@rootTip"
+               @onclick="() => OnSelect.InvokeAsync(center.Id)" @onkeydown="e => Activate(e, center.Id)" tabindex="0" role="button" aria-label="@Charts.Tooltip(center)">
+                <circle class="chart-center-bg center-ring @(Selected == center.Id ? "sel" : "")" cx="620" cy="@Svg.N(rootCy)" r="50" />
+                @if (rootGiven is { } gf)
+                {
+                    @((MarkupString)Svg.Text("chart-center-fg fan-root-given", 620, rootCy + (rootSurname is null ? -1 : -7), gf.Text, $"text-anchor=\"middle\" font-size=\"{Svg.N(gf.Size)}\""))
+                }
+                @if (rootSurname is { } sf)
+                {
+                    @((MarkupString)Svg.Text("chart-center-sub fan-root-surname", 620, rootCy + 9, sf.Text, $"text-anchor=\"middle\" font-size=\"{Svg.N(sf.Size)}\""))
+                }
+                @if (rootYear is int year)
+                {
+                    @((MarkupString)Svg.Text("chart-center-sub fan-root-year", 620, rootCy + 25, year.ToString(), "text-anchor=\"middle\" font-size=\"10\""))
+                }
+            </g>
+        </svg>
+    </div>
+    <span class="scroll-hint" aria-hidden="true">← прокрутите →</span>
+    <div class="chart-legend">
+        <span class="legend-item"><i class="sw center"></i>центр — @Charts.Given(center)</span>
+        @foreach (var (branch, name) in BranchNames)
+        {
+            if (model.Cells.Any(c => c.Id != null && c.Generation > 0 && c.Branch == branch))
+            {
+                <span class="legend-item"><i class="sw" style="background:@Charts.Tint(Charts.BranchColor(branch), 0.55)"></i>@name</span>
+            }
+        }
+        <span class="legend-item"><i class="sw fan-empty-swatch"></i>родитель не указан</span>
+    </div>
+    @if (!model.HasAncestors)
+    {
+        <p class="chart-hint">У выбранного человека не указаны родители, поэтому веер не раскрывается. Выберите другого человека в списке «В центре».</p>
+    }
+    else
+    {
+        <p class="chart-hint">
+            Людей в веере: <b>@model.PeopleCount</b> (включая выбранного), поколений: <b>@model.FilledGenerations</b>, пустых ячеек: <b>@model.EmptyCount</b>.@multiParentNote@(model.DeeperExists ? " Глубже 5-го поколения веер не раскрывается." : "")@(collapsed.Count > 0 ? " Часть ветвей свёрнута." : "")
+        </p>
+    }
+}
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Tree Tree { get; set; } = default!;
+    [Parameter] public int Center { get; set; }
+    [Parameter] public int Selected { get; set; }
+    [Parameter] public EventCallback<int> OnSelect { get; set; }
+    [Parameter] public IReadOnlySet<int>? Slice { get; set; }
+    [Parameter] public IReadOnlyList<int> KinPath { get; set; } = [];
+    readonly HashSet<int> collapsed = [];
+    int? lastCenter;
+    bool fit;
+
+    protected override void OnParametersSet()
+    {
+        if (lastCenter != Center)
+        {
+            lastCenter = Center;
+            collapsed.Clear();
+        }
+    }
+
+    void ToggleCollapse(int id)
+    {
+        if (!collapsed.Add(id)) collapsed.Remove(id);
+    }
+
+    const double W = 1240, H = 720, Cx = 620, Cy = 662, R0 = 50;
+    static readonly double[] Widths = [96, 104, 110, 116, 122];
+    static readonly (int Branch, string Name)[] BranchNames =
+    [
+        (0, "ветвь отца отца"),
+        (1, "ветвь матери отца"),
+        (2, "ветвь отца матери"),
+        (3, "ветвь матери матери")
+    ];
+
+    static double Radius(int generation)
+    {
+        double r = R0;
+        for (int i = 0; i < generation; i++) r += Widths[Math.Min(i, Widths.Length - 1)];
+        return r;
+    }
+
+    static string Sector(FanCell cell) => Svg.Sector(Cx, Cy, Radius(cell.Generation - 1), Radius(cell.Generation), cell.Start, cell.End);
+
+    async Task Activate(KeyboardEventArgs e, int id)
+    {
+        if (e.Key is "Enter" or " ") await OnSelect.InvokeAsync(id);
+    }
+
+    static (string Text, double Size, int Weight, double Rotation, double X, double Y)? Label(FanCell cell, IReadOnlyDictionary<int, Person> people)
+    {
+        if (cell.Id is not int id || !people.TryGetValue(id, out var p)) return null;
+        double rIn = Radius(cell.Generation - 1), rOut = Radius(cell.Generation);
+        double mid = (cell.Start + cell.End) / 2;
+        double rMid = (rIn + rOut) / 2;
+        var (tx, ty) = Svg.Point(Cx, Cy, rMid, mid);
+        double baseSize = cell.Generation switch { 1 => 15, 2 => 14, 3 => 13, 4 => 12, _ => 11.5 };
+        double arcAvailable = rMid * ((cell.End - cell.Start) * Math.PI / 180) - 12;
+        double radialAvailable = (rOut - rIn) - 14;
+        var shortName = Charts.ShortName(p);
+        var given = Charts.Given(p);
+        var tangential = Charts.Pick(arcAvailable,
+            (shortName, baseSize, 600), (shortName, baseSize - 2, 600),
+            (given, baseSize, 600), (given, baseSize - 2, 600));
+        if (tangential is { } along)
+            return (along.Text, along.Size, along.Weight, mid + 90, tx, ty);
+        var radial = Charts.Pick(radialAvailable,
+            (shortName, 11.5, 600), (shortName, 10.5, 600), (shortName, 10, 600),
+            (given, 11.5, 600), (given, 10.5, 600), (Charts.Initials(p), 10.5, 600));
+        if (radial is not { } fit)
+        {
+            var shrunk = Charts.TryFit(given, radialAvailable, 10.5, 600, 9);
+            if (shrunk is null) return null;
+            fit = shrunk.Value;
+        }
+        double rotation = mid;
+        if (rotation > 90 && rotation < 270) rotation -= 180;
+        if (rotation > 270) rotation -= 360;
+        if (rotation < -90) rotation += 360;
+        return (fit.Text, fit.Size, fit.Weight, rotation, tx, ty);
+    }
+}

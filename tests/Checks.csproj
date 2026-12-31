@@ -5,5 +5,5 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../Tree.cs;../LifeDate.cs;../Family.cs;../Chronicle.cs;../Gedcom.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../Tree.cs;../LifeDate.cs;../Family.cs;../Chronicle.cs;../Gedcom.cs;../Charts.cs" /></ItemGroup>
 </Project>

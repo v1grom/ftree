@@ -14,7 +14,7 @@
     <div class="files" @onclick="()=>menu=false">
     <button disabled="@(!ready)" @onclick="NewTree">Новое древо</button>
     <label class="btn">@Icon("12-import") Импорт<InputFile disabled="@(!ready)" OnChange="Import" accept=".json,.ged,.gedcom" /></label>
-    <button disabled="@(!ready || tree.People.Count==0)" @onclick="Poster">Печать и фото</button>
+    <button disabled="@(!ready || tree.People.Count==0 || graph!=GraphKind.Tree)" title="@(graph==GraphKind.Tree ? "" : "Печать и фото доступны в виде дерева")" @onclick="Poster">Печать и фото</button>
     <button disabled="@(!ready)" @onclick="ExportGedcom" title="Без фотографий. Для полной копии используйте JSON">GEDCOM ↓</button>
     <button class="primary" disabled="@(!ready)" @onclick="Export">@Icon("13-export") Экспорт JSON</button>
     </div>
@@ -23,8 +23,10 @@
     <span class="space"></span><span>@status</span>
 </div>
 @if(error!=""){<div class="error" role="alert">@error <button @onclick="()=>error=string.Empty">Закрыть</button></div>}
+<div id="chart-tip" class="chart-tip" hidden></div>
 @if(ready){
 <nav class="@(menu?"expanded":"")">
+    @if(graph==GraphKind.Tree){
     <select class="pattern" aria-label="Расположение дерева" value="@Pattern" @onchange="PatternChanged" disabled="@(tree.People.Count==0)">
         <option value="family">По семьям</option>
         <option value="side">Слева направо</option>
@@ -33,14 +35,19 @@
         <option value="Down">Потомки</option>
         <option value="Both">Прямая линия</option>
     </select>
+    }else{
+    <span class="view-tag" title="@GraphHint">@GraphTitle</span>
+    }
     <button class="primary add-person" aria-label="Добавить человека" @onclick="()=>Add(false)">@Icon("17-add") <span>Человек</span></button>
     @if(tree.People.Count==0){<button class="example" @onclick="LoadExample">Пример</button>}
     <button title="Отменить" disabled="@(past.Count==0)" @onclick="()=>History(past,future)">@Icon("20-undo")</button>
     <button title="Повторить" disabled="@(future.Count==0)" @onclick="()=>History(future,past)">@Icon("21-redo")</button>
+    @if(graph==GraphKind.Tree){
     <button disabled="@Locked" title="Сбросить ручное расположение полного дерева" @onclick="Auto">@Icon("29-layers") <span>Выровнять</span></button>
+    }
     <span class="space"></span>
     <div class="search">
-        <input aria-label="Поиск людей" @onfocus="()=>{directory=true;menu=false;}" placeholder="Поиск" @bind="query" @bind:event="oninput" />
+        <input aria-label="Поиск людей" @onfocus="()=>{directory=true;menu=false;}" placeholder="Поиск" @onkeydown="SearchKey" @bind="query" @bind:event="oninput" />
         @if(directory || query.Trim()!=""){
             <section>
                 <label class="sorting"><input type="checkbox" @bind="byMaiden" /> По девичьей фамилии</label>
@@ -51,18 +58,130 @@
             </section>
         }
     </div>
-    <button class="overview" @onclick="()=>{menu=false;explore=true;}">Обзор семьи</button>
-    <button class="audit" @onclick="()=>{Select(0);audit=true;}">Проверка</button>
-    @if(!Compact && folded.Count>0){<button @onclick="()=>{folded.Clear();fit=true;}">Раскрыть всё</button>}
+    <button class="overview" @onclick="()=>{menu=false;tasksOpen=false;explore=true;}">Обзор семьи</button>
+    <button class="audit" @onclick="()=>{Select(0);tasksOpen=false;audit=true;}">Проверка</button>
+    <button class="tasks @(tasksOpen ? "primary" : "")" @onclick="()=>{menu=false;tasksOpen=!tasksOpen;audit=false;draft=null;}">Задачи@(OpenTasks > 0 ? $" · {OpenTasks}" : "")</button>
+    @if(graph==GraphKind.Tree && !Compact && folded.Count>0){<button @onclick="()=>{folded.Clear();fit=true;}">Раскрыть всё</button>}
     <button title="Сменить тему" @onclick="Theme">@Icon("33-theme")</button>
 </nav>
+<div class="viewbar">
+    <div class="view-tabs" role="group" aria-label="Вид отображения">
+        @foreach (var view in Views)
+        {
+            <button aria-pressed="@(graph == view.Kind ? "true" : "false")" class="@(graph == view.Kind ? "on" : "")"
+                    title="@view.Hint" disabled="@(view.Kind != GraphKind.Tree && tree.People.Count == 0)" @onclick="() => SetGraph(view.Kind)"><span class="tab-full">@view.Title</span><span class="tab-short">@view.ShortTitle</span></button>
+        }
+    </div>
+    <span class="space"></span>
+    <div class="view-controls">
+        <label class="view-control view-slice">Срез
+            <select aria-label="Срез людей" value="@slice" @onchange="SliceChanged">
+                @foreach (var option in Charts.SliceOptions)
+                {
+                    <option value="@option.Key">@option.Label</option>
+                }
+            </select>
+        </label>
+        @if (graph != GraphKind.Tree && slice != "all")
+        {
+            <span class="view-chip">@(SliceIds()?.Count ?? 0) из @tree.People.Count</span>
+        }
+            @if (graph == GraphKind.Fan)
+            {
+                <label class="view-control">В центре
+                    <select aria-label="Центр веера" value="@FanCenter" @onchange="SetFanCenter">
+                        @foreach (var p in tree.BySurname(byMaiden))
+                        {
+                            <option value="@p.Id">@OptionLabel(p)</option>
+                        }
+                    </select>
+                </label>
+                <span class="view-chip">до 5 поколений</span>
+                @if (selected != 0 && selected != FanCenter)
+                {
+                    <button class="view-action" @onclick="()=>fanCenter=selected">Центр — выбранный</button>
+                }
+                <label class="view-control">Сравнить с
+                    <select aria-label="Сравнить веер с" value="@fanCompare" @onchange="SetFanCompare">
+                        <option value="0">—</option>
+                        @foreach (var p in tree.BySurname(byMaiden).Where(p => p.Id != FanCenter))
+                        {
+                            <option value="@p.Id">@OptionLabel(p)</option>
+                        }
+                    </select>
+                </label>
+            }
+            else if (graph == GraphKind.Radial)
+            {
+                <label class="view-control">Центр
+                    <select aria-label="Центр круга" value="@RadialCenter" @onchange="SetRadialCenter">
+                        @foreach (var p in tree.BySurname(byMaiden))
+                        {
+                            <option value="@p.Id">@OptionLabel(p)</option>
+                        }
+                    </select>
+                </label>
+                <div class="segments" role="group" aria-label="Радиус круга">
+                    <button aria-pressed="@(radialDepth==3?"true":"false")" @onclick="()=>radialDepth=3">3 шага</button>
+                    <button aria-pressed="@(radialDepth==4?"true":"false")" @onclick="()=>radialDepth=4">4 шага</button>
+                    <button aria-pressed="@(radialDepth==0?"true":"false")" @onclick="()=>radialDepth=0">Все связи</button>
+                </div>
+                @if (selected != 0 && selected != RadialCenter)
+                {
+                    <button class="view-action" @onclick="()=>radialCenter=selected">Центр — выбранный</button>
+                }
+            }
+            else if (graph == GraphKind.Sun)
+            {
+                var counts = DescendantCounts();
+                var candidates = tree.People.Where(p => counts.GetValueOrDefault(p.Id) > 0)
+                    .OrderByDescending(p => counts[p.Id]).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                if (!candidates.Any(p => p.Id == SunRoot) && tree.People.FirstOrDefault(p => p.Id == SunRoot) is { } currentRoot)
+                    candidates.Add(currentRoot);
+                <label class="view-control">Родоначальник
+                    <select aria-label="Родоначальник" value="@SunRoot" @onchange="SetSunRoot">
+                        @foreach (var p in candidates)
+                        {
+                            <option value="@p.Id">@OptionLabel(p) · @counts.GetValueOrDefault(p.Id)</option>
+                        }
+                    </select>
+                </label>
+                <span class="view-chip">до 5 поколений</span>
+                @if (selected != 0 && selected != SunRoot && counts.GetValueOrDefault(selected) > 0)
+                {
+                    <button class="view-action" @onclick="()=>sunRoot=selected">От выбранного</button>
+                }
+                <label class="view-control">Сравнить с
+                    <select aria-label="Сравнить солнце с" value="@sunCompare" @onchange="SetSunCompare">
+                        <option value="0">—</option>
+                        @foreach (var p in candidates.Where(p => p.Id != SunRoot))
+                        {
+                            <option value="@p.Id">@OptionLabel(p) · @counts.GetValueOrDefault(p.Id)</option>
+                        }
+                    </select>
+                </label>
+            }
+            else if (graph == GraphKind.Timeline)
+            {
+                <span class="view-chip">@Charts.Timeline(tree, DateTime.Today.Year).Rows.Count из @tree.People.Count с годом рождения</span>
+            }
+        @if (graph != GraphKind.Tree)
+        {
+            <button class="view-action view-export" title="Скачать текущую схему в SVG" @onclick="ExportSvg">SVG</button>
+            <button class="view-action view-export" title="Скачать текущую схему в PNG" @onclick="ExportPng">PNG</button>
+            <button class="view-action view-export" title="Напечатать текущую схему" @onclick="PrintChart">Печать</button>
+            <button class="view-action view-export" title="Чёрно-белая контрастная печать схемы" @onclick="PrintChartMono">Ч/Б</button>
+        }
+        <button class="view-action view-present" @onclick="TogglePresentation">@(presentation ? "Выйти" : "Презентация")</button>
+    </div>
+</div>
     @if (current is {} focus && draft == null && target == 0)
     {
         <div class="linebar">
             <button class="who" aria-expanded="@(details ? "true" : "false")" title="Показать или скрыть карточку" @onclick="ToggleDetails">
                 @Icon("18-edit") @focus.Name
             </button>
-            @if(!Local && !sideways){
+            @if(graph==GraphKind.Tree && !Local && !sideways){
             <div class="segments" role="group" aria-label="Вид дерева">
                 <button aria-pressed="@(mode==LineView.All?"true":"false")" @onclick="()=>SetView(LineView.All, Direction.Both)">Все</button>
                 <button aria-pressed="@(mode==LineView.Highlight?"true":"false")" @onclick="()=>SetView(LineView.Highlight, direction)">Подсветить</button>
@@ -77,18 +196,47 @@
                 </div>
             }
             }
+            @if (graph == GraphKind.Radial)
+            {
+                var trail = CurrentRadialTrail();
+                if (trail.Count > 1)
+                {
+                    <div class="trail" aria-label="Путь от центра по кольцам">
+                        <span class="trail-label">путь</span>
+                        @for (int i = 0; i < trail.Count; i++)
+                        {
+                            if (i > 0)
+                            {
+                                <span class="trail-sep">→</span>
+                            }
+                            var member = tree.People.FirstOrDefault(x => x.Id == trail[i]);
+                            if (member is not null)
+                            {
+                                <button title="@Charts.Tooltip(member)" @onclick="()=>Select(member.Id)">@Charts.LabelShort(member)</button>
+                            }
+                        }
+                    </div>
+                }
+            }
             <button class="clear-line" title="Снять выделение" @onclick="()=>Select(0)">@Icon("23-close")</button>
         </div>
     }
+    var sliceIds = SliceIds();
+    var kinPath = (IReadOnlyList<int>)kin.path;
+<main>
+@if(graph == GraphKind.Tree){
     var positions=compactPositions ?? pos;
-    var familyLanes=tree.Links.Where(l=>!l.Couple).GroupBy(l=>positions.GetValueOrDefault(l.A).y)
-        .SelectMany(row=>row.Select(l=>l.A).Distinct().OrderBy(id=>positions.GetValueOrDefault(id).x)
-            .Select((id,i)=>(id,offset:(i%7-3)*6))).ToDictionary(t=>t.id,t=>t.offset);
     var hidden=Compact ? tree.People.Select(p=>p.Id).Where(id=>!line.Contains(id)).ToHashSet() : tree.Hidden(folded);
     var visible=tree.Links.Where(l=>!hidden.Contains(l.A)&&!hidden.Contains(l.B)).ToList();
+    var families=visible.Where(l=>!l.Couple).GroupBy(l=>l.B).ToList();
+    // Half-siblings need separate lanes even when their first parent is the same.
+    var familyLanes=families.GroupBy(g=>g.Max(l=>positions[l.A].y))
+        .SelectMany(row=>row.GroupBy(g=>string.Join(",",g.Select(l=>l.A).Order()))
+            .OrderBy(f=>f.First().Average(l=>positions[l.A].x))
+            .SelectMany((family,i)=>family.Select(g=>(id:g.Key,offset:(i%7-3)*6))))
+        .ToDictionary(t=>t.id,t=>t.offset);
     bool Direct(Link l) => ShowingLine && line.Contains(l.A) && line.Contains(l.B);
     var route=kin.path.Zip(kin.path.Skip(1),(a,b)=>(Math.Min(a,b),Math.Max(a,b))).ToHashSet();
-<main>
 <div id="canvas">
     <div id="world" class="@(Locked?"compact-line":"")">
         <svg width="1" height="1" overflow="visible">
@@ -97,7 +245,7 @@
                 <path class="@(Direct(l) || route.Contains((Math.Min(l.A,l.B),Math.Max(l.A,l.B)))?"trace":ShowingLine?"faded":"")" d="@($"M{a.x} {a.y} H{(a.x+b.x)/2} V{b.y} H{b.x}")"/>
                 <rect class="@(Direct(l)?"joint":ShowingLine?"faded":"")" x="@((a.x+b.x)/2-4)" y="@((a.y+b.y)/2-4)" width="8" height="8" />
             }
-            @foreach(var group in visible.Where(l=>!l.Couple).GroupBy(l=>l.B)){
+            @foreach(var group in families){
                 var child=positions[group.Key];
                 var parents=group.Select(l=>positions[l.A]).ToList();
                 if(sideways){
@@ -117,8 +265,8 @@
                     }
                     continue;
                 }
-                var mid=(parents.Max(a=>a.y)+child.y)/2+familyLanes[group.First().A];
-                var joint=parents.Count==2 && parents[0].y==parents[1].y && Math.Abs(parents[0].x-parents[1].x)==228 &&
+                var mid=(parents.Max(a=>a.y)+child.y)/2+familyLanes[group.Key];
+                var joint=parents.Count==2 && parents[0].y==parents[1].y && Math.Abs(parents[0].x-parents[1].x) is >= 200 and <= 280 &&
                     tree.Links.Any(l=>l.Couple && group.Any(e=>e.A==l.A) && group.Any(e=>e.A==l.B));
                 var highlighted=group.Any(l=>Direct(l) || route.Contains((Math.Min(l.A,l.B),Math.Max(l.A,l.B))));
                 if(joint && (!ShowingLine || group.All(Direct) || !highlighted)){
@@ -137,7 +285,7 @@
             var a=positions[p.Id];
             var birth = LifeDate.Parse(p.Birth);
             var death = LifeDate.Parse(p.Death);
-            <button title="@($"{p.DisplayName()} · {birth.Format()} — {death.Format()}")" @key="p.Id" class="person @(ShowingLine ? line.Contains(p.Id)?"direct":"faded":"") @(kin.path.Contains(p.Id)?"onpath":"") @(selected==p.Id?"active":"")" data-id="@p.Id" data-private="@(p.Status=="Умер"?"no":"yes")"
+            <button title="@($"{p.DisplayName()} · {birth.Format()} — {death.Format()}" + (p.Confidence == "" ? "" : $" · уверенность: {p.Confidence}"))" @key="p.Id" class="person @(ShowingLine ? line.Contains(p.Id)?"direct":"faded":"") @(kin.path.Contains(p.Id)?"onpath":"") @(selected==p.Id?"active":"") @(sliceIds is not null && !sliceIds.Contains(p.Id) ? "slice-dim" : "") @(p.Confidence=="Гипотеза" ? "hypothesis" : "")" data-id="@p.Id" data-private="@(p.Status=="Умер"?"no":"yes")"
                     style="left:@(a.x-96)px;top:@(a.y-44)px" @onclick="()=>Select(p.Id)">
                 @if(p.Photo!=""){<img class="avatar" alt="" src="@p.Photo" />}else{<span class="avatar">@Initials(p)</span>}
                 <span>
@@ -160,12 +308,54 @@
     </div>
     @if(tree.People.Count==0){<button class="empty" @onclick="()=>Add(false)">+ Добавить первого человека</button>}
     <div class="zoom">
+        @if(tree.HomeId != null && draft == null){
+            <button class="home" title="К началу дерева" @onclick="GoHome">К началу</button>
+        }
         <button title="Уменьшить" @onclick="()=>Zoom(.8)">−</button>
         <button id="scale" title="Исходный масштаб" @onclick="ResetZoom">100%</button>
         <button title="Увеличить" @onclick="()=>Zoom(1.25)">+</button>
         <button title="Показать всё" @onclick="FitView">@Icon("38-fullscreen")</button>
     </div>
 </div>
+}else{
+    <div class="family-view">
+        @switch (graph)
+        {
+            case GraphKind.Fan:
+                if (fanCompare != 0 && tree.People.Any(p => p.Id == fanCompare))
+                {
+                    <div class="compare-grid">
+                        <FanChart Tree="tree" Center="FanCenter" Selected="selected" OnSelect="id => Select(id)" Slice="sliceIds" KinPath="kinPath" />
+                        <FanChart Tree="tree" Center="fanCompare" Selected="selected" OnSelect="id => Select(id)" Slice="sliceIds" KinPath="kinPath" />
+                    </div>
+                }
+                else
+                {
+                    <FanChart Tree="tree" Center="FanCenter" Selected="selected" OnSelect="id => Select(id)" Slice="sliceIds" KinPath="kinPath" />
+                }
+                break;
+            case GraphKind.Radial:
+                <RadialChart Tree="tree" Center="RadialCenter" Depth="radialDepth" Selected="selected" OnSelect="id => Select(id)" Slice="sliceIds" KinPath="kinPath" />
+                break;
+            case GraphKind.Sun:
+                if (sunCompare != 0 && tree.People.Any(p => p.Id == sunCompare))
+                {
+                    <div class="compare-grid">
+                        <SunChart Tree="tree" Root="SunRoot" Selected="selected" OnSelect="id => Select(id)" Slice="sliceIds" KinPath="kinPath" />
+                        <SunChart Tree="tree" Root="sunCompare" Selected="selected" OnSelect="id => Select(id)" Slice="sliceIds" KinPath="kinPath" />
+                    </div>
+                }
+                else
+                {
+                    <SunChart Tree="tree" Root="SunRoot" Selected="selected" OnSelect="id => Select(id)" Slice="sliceIds" KinPath="kinPath" />
+                }
+                break;
+            case GraphKind.Timeline:
+                <TimelineChart Tree="tree" Selected="selected" OnSelect="id => Select(id)" Slice="sliceIds" KinPath="kinPath" />
+                break;
+        }
+    </div>
+}
 @if(draft is {} entry){
     <aside @key="0">
         <strong>@(relation==""?"Новый человек":relation+" · "+current?.Name)</strong>
@@ -186,6 +376,44 @@
             <button @onclick="()=>Find(record)">@record.ListName(byMaiden) · @issue.reason</button>
         }
     </aside>
+}else if(tasksOpen){
+    var orderedTasks=tree.Tasks.OrderBy(x=>x.Done).ThenBy(x=>x.Id).ToList();
+    <aside>
+        <div class="row"><strong>Задачи поиска · @OpenTasks</strong><span class="space"></span><button title="Закрыть задачи" @onclick="()=>tasksOpen=false">@Icon("23-close")</button></div>
+        <p class="note">План поиска: что запросить, где искать и что уже сделано. Задачи сохраняются в JSON и участвуют в отмене.</p>
+        @if(tree.Tasks.Count>0){
+            <div class="task-progress">Выполнено @(tree.Tasks.Count - OpenTasks) из @tree.Tasks.Count</div>
+        }
+        @foreach(var task in orderedTasks){
+            var taskMember = task.PersonId == 0 ? null : tree.People.FirstOrDefault(p=>p.Id==task.PersonId);
+            <div class="task @(task.Done?"done":"")">
+                <div class="row">
+                    <input type="checkbox" checked="@task.Done" @onchange="e=>ToggleTask(task, e)" aria-label="Задача выполнена" />
+                    <b>@task.Title</b>
+                    <button title="Удалить задачу" @onclick="()=>DeleteTask(task.Id)">@Icon("19-delete")</button>
+                </div>
+                @if(task.Note!=""){<p>@task.Note</p>}
+                @if(taskMember is not null || task.Place!=""){
+                    <div class="task-meta">
+                        @if(taskMember is not null){ <button @onclick="()=>Find(taskMember)">@taskMember.ListName(byMaiden)</button> }
+                        @if(task.Place!=""){ <span>@task.Place</span> }
+                    </div>
+                }
+            </div>
+        }
+        @if(tree.Tasks.Count==0){<p class="hint">Задач пока нет — добавьте первый запрос в архив или проверку гипотезы.</p>}
+        <h3>Новая задача</h3>
+        <label>Что найти<input value="@taskTitle" @onchange="e=>taskTitle=Value(e)" placeholder="Например, запись о рождении в 1914 году" /></label>
+        <label>Человек
+            <select value="@taskPerson" @onchange="TaskPersonChanged">
+                <option value="0">Без привязки</option>
+                @foreach(var p in tree.BySurname(byMaiden)){ <option value="@p.Id">@p.ListName(byMaiden) @p.Birth</option> }
+            </select>
+        </label>
+        <label>Архив или место<input value="@taskPlace" @onchange="e=>taskPlace=Value(e)" placeholder="ЧЦХД, ф. Р-142, оп. 1" /></label>
+        <label>Подробности<textarea rows="3" value="@taskNote" @onchange="e=>taskNote=Value(e)"></textarea></label>
+        <button class="primary" @onclick="AddTask">@Icon("17-add") Добавить задачу</button>
+    </aside>
 }else if(details && current is {} person){
 <aside @key="selected">
     <div class="row"><strong>@person.Name</strong><span class="space"></span>
@@ -200,6 +428,19 @@
         <label class="sorting"><input type="checkbox" @bind="byMaiden" /> По девичьей фамилии</label>
     }
     @if(panel=="Основное"){
+        @if(graph == GraphKind.Fan && selected != FanCenter){
+            <button @onclick="()=>fanCenter=selected">Сделать центром веера</button>
+        }
+        @if(graph == GraphKind.Radial && selected != RadialCenter){
+            <button @onclick="()=>radialCenter=selected">Сделать центром круга</button>
+        }
+        @if(graph == GraphKind.Sun && selected != SunRoot && DescendantCounts().GetValueOrDefault(selected) > 0){
+            <button @onclick="()=>sunRoot=selected">Строить солнце от выбранного</button>
+        }
+        <button aria-pressed="@(tree.HomeId == person.Id ? "true" : "false")"
+                @onclick="()=>Change(t => t.HomeId = t.HomeId == person.Id ? null : person.Id)">
+            @(tree.HomeId == person.Id ? "Убрать из начала дерева" : "Начинать дерево отсюда")
+        </button>
         <Profile person="person" Changed="UpdatePerson" />
     }else if(panel=="Родство"){
         <label>Родство с человеком · @person.Name
@@ -211,14 +452,19 @@
             </select>
         </label>
         <h3>@kin.label</h3>
+        @if(graph != GraphKind.Tree && kin.path.Count > 1){
+            <p class="note">Путь подсвечен на схеме синим, а выбранный человек — рамкой.</p>
+        }
         @foreach(var id in kin.path){
             var member=tree.People.First(x=>x.Id==id);
             <button @onclick="()=>Find(member)">@member.DisplayName()</button>
         }
     }else{
+    @if(graph == GraphKind.Tree){
     <div class="row actions">
         <button disabled="@Locked" @onclick="ToggleBranch">@(folded.Contains(selected)?"Раскрыть потомков":"Свернуть потомков")</button>
     </div>
+    }
     <h3>Связи</h3>
     var sorted=tree.BySurname(byMaiden).Select((p,i)=>(p.Id,i)).ToDictionary(x=>x.Id,x=>x.i);
     @foreach(var l in tree.Links.Where(l=>l.A==selected || l.B==selected).OrderBy(l=>sorted[l.A==selected?l.B:l.A])){

@@ -7,6 +7,7 @@ public partial record Person(int Id, string Name, string Birth = "", string Deat
     public string MaidenName { get; init; } = "";
     public string DeathPlace { get; init; } = "";
     public string Sources { get; init; } = "";
+    public string Confidence { get; init; } = "";
     public string DisplayName() => MaidenName == "" ? Name : $"{Name} (урожд. {MaidenName})";
     public bool Matches(string query)
     {
@@ -19,6 +20,12 @@ public partial record Person(int Id, string Name, string Birth = "", string Deat
     public int? Y { get; set; }
 }
 public record Link(int A, int B, bool Couple = false) { public Milestone? Marriage { get; init; } }
+public record ResearchTask(int Id, string Title, string Note = "")
+{
+    public int PersonId { get; init; }
+    public string Place { get; init; } = "";
+    public bool Done { get; init; }
+}
 public partial class Tree
 {
     const int MaxLabelLength = 1000;
@@ -28,10 +35,12 @@ public partial class Tree
     const int MaxJsonLength = 128 * 1024 * 1024;
     const string PhotoPrefix = "data:image/jpeg;base64,";
 
+    public int? HomeId { get; set; }
     public int Version { get; set; }
     public string Name { get; set; } = "Моё древо";
     public List<Person> People { get; set; } = [];
     public List<Link> Links { get; set; } = [];
+    public List<ResearchTask> Tasks { get; set; } = [];
 
     public static Tree Example() => new()
     {
@@ -66,6 +75,7 @@ public partial class Tree
         if (json is null || json.Length > MaxJsonLength) throw new InvalidDataException();
         var t = JsonSerializer.Deserialize<Tree>(json) ?? throw new InvalidDataException();
         t.Arrange();
+        if (!t.People.Any(p => p.Id == t.HomeId)) t.HomeId = null;
         if (t.People.Any(p => !ValidPhoto(p.Photo))) throw new InvalidDataException("Некорректная карточка.");
         return t;
     }
@@ -100,6 +110,7 @@ public partial class Tree
                p.MaidenName == null || p.MaidenName.Length > MaxLabelLength ||
                p.DeathPlace == null || p.DeathPlace.Length > MaxLabelLength ||
                p.Sources == null || p.Sources.Length > MaxLongTextLength ||
+               p.Confidence == null || p.Confidence.Length > MaxLabelLength ||
                p.X is < -1000000 or > 1000000 || p.Y is < -1000000 or > 1000000)
                 throw new InvalidDataException("Некорректная карточка.");
         var seen = new HashSet<(int, int)>();
@@ -109,6 +120,12 @@ public partial class Tree
                (l.Marriage is { } marriage && (marriage.Title is null || marriage.Date is null || marriage.Place is null ||
                    marriage.Title.Length > MaxLabelLength || marriage.Date.Length > MaxLabelLength || marriage.Place.Length > MaxLabelLength)))
                 throw new InvalidDataException("Проверьте связи. Между двумя людьми уже может быть связь.");
+        if (Tasks == null || Tasks.Count > 1000 ||
+            Tasks.Any(x => x is null || x.Id is < 1 or > 1000000000 || string.IsNullOrWhiteSpace(x.Title) ||
+                x.Title.Length > MaxLabelLength || x.Note is null || x.Note.Length > MaxLongTextLength ||
+                x.Place is null || x.Place.Length > MaxLabelLength || (x.PersonId != 0 && !levels.ContainsKey(x.PersonId))) ||
+            Tasks.Select(x => x.Id).Distinct().Count() != Tasks.Count)
+            throw new InvalidDataException("Проверьте список задач.");
 
         // Longest parent path. An extra relaxation implies an ancestry cycle.
         var parents = Links.Where(l => !l.Couple).ToArray();
